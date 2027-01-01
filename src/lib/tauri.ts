@@ -187,7 +187,7 @@ export async function installUpdate(info: UpdateInfo): Promise<string> {
 }
 
 export async function getAppVersion(): Promise<string> {
-  if (!isTauriRuntime()) return '0.1.3';
+  if (!isTauriRuntime()) return '0.1.4';
   return invoke<string>('get_app_version');
 }
 

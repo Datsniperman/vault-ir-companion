@@ -311,14 +311,26 @@ pub async fn download_and_launch_update(
     target_path.push("VaultIRCompanionUpdates");
     fs::create_dir_all(&target_path)
         .map_err(|e| format!("Failed creating update temp dir: {e}"))?;
-    target_path.push(&info.filename);
+    let unique_name = format!(
+        "{}_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+        &info.filename
+    );
+    target_path.push(unique_name);
 
-    let mut file = fs::File::create(&target_path)
-        .map_err(|e| format!("Failed creating installer file: {e}"))?;
-    file.write_all(&bytes)
-        .map_err(|e| format!("Failed writing installer file: {e}"))?;
-    file.flush()
-        .map_err(|e| format!("Failed flushing installer file: {e}"))?;
+    {
+        let mut file = fs::File::create(&target_path)
+            .map_err(|e| format!("Failed creating installer file: {e}"))?;
+        file.write_all(&bytes)
+            .map_err(|e| format!("Failed writing installer file: {e}"))?;
+        file.sync_all()
+            .map_err(|e| format!("Failed syncing installer file: {e}"))?;
+        // File handle is explicitly dropped here so Windows releases the lock before spawn()
+    }
 
     let _ = app.emit(
         "updater://progress",
@@ -329,16 +341,30 @@ pub async fn download_and_launch_update(
 
     #[cfg(target_os = "windows")]
     {
-        if path_str.to_lowercase().ends_with(".msi") {
-            Command::new("msiexec")
-                .arg("/i")
-                .arg(&target_path)
-                .spawn()
-                .map_err(|e| format!("Failed launching MSI installer: {e}"))?;
-        } else {
-            Command::new(&target_path)
-                .spawn()
-                .map_err(|e| format!("Failed launching installer: {e}"))?;
+        // Brief retry loop in case Windows Defender SmartScreen briefly locks a freshly written .exe
+        let mut last_err = String::new();
+        let mut launched = false;
+        for attempt in 0..10 {
+            let res = if path_str.to_lowercase().ends_with(".msi") {
+                Command::new("msiexec").arg("/i").arg(&target_path).spawn()
+            } else {
+                Command::new(&target_path).spawn()
+            };
+            match res {
+                Ok(_) => {
+                    launched = true;
+                    break;
+                }
+                Err(e) => {
+                    last_err = e.to_string();
+                    if attempt < 9 {
+                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    }
+                }
+            }
+        }
+        if !launched {
+            return Err(format!("Failed launching installer: {last_err}"));
         }
     }
 

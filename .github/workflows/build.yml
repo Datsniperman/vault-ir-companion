@@ -2,9 +2,7 @@ name: Build Vault IR Companion
 
 on:
   push:
-    branches: [main, master]
     tags: ['v*']
-  pull_request:
   workflow_dispatch:
     inputs:
       publish_release:
@@ -49,11 +47,13 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: Cache JUCE FetchContent build
+      - name: Cache C++ JUCE Engine Build
         uses: actions/cache@v4
         with:
-          path: engine/build/_deps
-          key: juce-${{ runner.os }}-8.0.12
+          path: engine/build
+          key: engine-build-${{ runner.os }}-8.0.12-${{ hashFiles('engine/CMakeLists.txt', 'engine/src/**', 'engine/tests/**') }}
+          restore-keys: |
+            engine-build-${{ runner.os }}-8.0.12-
 
       - name: Configure C++ JUCE Engine
         run: cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
@@ -75,7 +75,7 @@ jobs:
         if: runner.os == 'macOS'
 
       - name: Build Tauri v2 Desktop App (Windows)
-        run: npm run tauri build
+        run: npm run tauri build -- --bundles nsis
         if: runner.os == 'Windows'
 
       - name: Upload Sidecar Binary Artifact
@@ -125,12 +125,15 @@ jobs:
           mkdir -p release-assets
 
           WIN_EXE=$(find artifacts -name "*-setup.exe" | head -n 1)
-          WIN_MSI=$(find artifacts -name "*.msi" | head -n 1)
           MAC_DMG=$(find artifacts -name "*.dmg" | head -n 1)
 
           cp "$WIN_EXE" "release-assets/Vault.IR.Companion_${VERSION}_x64-setup.exe"
-          cp "$WIN_MSI" "release-assets/Vault.IR.Companion_${VERSION}_x64_en-US.msi"
           cp "$MAC_DMG" "release-assets/Vault.IR.Companion_${VERSION}_aarch64.dmg"
+
+          WIN_MSI=$(find artifacts -name "*.msi" | head -n 1 || true)
+          if [ -n "$WIN_MSI" ]; then
+            cp "$WIN_MSI" "release-assets/Vault.IR.Companion_${VERSION}_x64_en-US.msi"
+          fi
 
           WIN_SHA=$(sha256sum "release-assets/Vault.IR.Companion_${VERSION}_x64-setup.exe" | awk '{print $1}')
           WIN_SIZE=$(stat -c%s "release-assets/Vault.IR.Companion_${VERSION}_x64-setup.exe")
