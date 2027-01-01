@@ -1,0 +1,300 @@
+import { useCallback, useEffect, useState } from 'react';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { AlertCircle, CheckCircle2, X } from 'lucide-react';
+import { AuditionBar } from './components/AuditionBar';
+import { CapturePanel } from './components/CapturePanel';
+import { ExportPublishPanel } from './components/ExportPublishPanel';
+import { HeaderBar } from './components/HeaderBar';
+import { PluginPicker } from './components/PluginPicker';
+import { SettingsModal } from './components/SettingsModal';
+import { WaveformViewer } from './components/WaveformViewer';
+import {
+  addCustomPlugin,
+  captureIr,
+  discoverPlugins,
+  getSettings,
+  getSidecarStatus,
+  isTauriRuntime,
+  listenAuthToken,
+  listenProgress,
+  listenSidecarStatus,
+  loadPlugin,
+  openPluginEditor,
+  unloadPlugin,
+  updateSettings,
+} from './lib/tauri';
+import type {
+  AppSettings,
+  CaptureMethod,
+  CaptureResult,
+  ChannelMode,
+  LoadedPluginInfo,
+  PluginEntry,
+  ProgressPayload,
+  SampleRate,
+  SidecarStatus,
+} from './types';
+
+interface Toast {
+  kind: 'error' | 'success';
+  message: string;
+}
+
+export default function App() {
+  const [plugins, setPlugins] = useState<PluginEntry[]>([]);
+  const [scanElapsedMs, setScanElapsedMs] = useState(0);
+  const [loadingList, setLoadingList] = useState(false);
+  const [loadingPath, setLoadingPath] = useState<string | null>(null);
+  const [loadedPlugin, setLoadedPlugin] = useState<LoadedPluginInfo | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+
+  const [sidecarStatus, setSidecarStatus] = useState<SidecarStatus>({ available: false, binary: null });
+  const [settings, setSettings] = useState<AppSettings>({
+    api_base_url: 'https://mixingvault.com',
+    auth_token: null,
+    waves_ir_live_dir: null,
+  });
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Capture parameters
+  const [method, setMethod] = useState<CaptureMethod>('sweep');
+  const [sweepSeconds, setSweepSeconds] = useState<5 | 10>(5);
+  const [tailSeconds, setTailSeconds] = useState(5);
+  const [sampleRate, setSampleRate] = useState<SampleRate>(48000);
+  const [channelMode, setChannelMode] = useState<ChannelMode>('stereo');
+  const [outputChannels, setOutputChannels] = useState<1 | 2>(2);
+
+  const [capturing, setCapturing] = useState(false);
+  const [progress, setProgress] = useState<ProgressPayload | null>(null);
+  const [captureResult, setCaptureResult] = useState<CaptureResult | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+
+  const showError = useCallback((message: string) => setToast({ kind: 'error', message }), []);
+  const showSuccess = useCallback((message: string) => setToast({ kind: 'success', message }), []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 5500);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const refreshPlugins = useCallback(async () => {
+    setLoadingList(true);
+    try {
+      const res = await discoverPlugins();
+      setPlugins(res.plugins);
+      setScanElapsedMs(res.elapsed_ms);
+    } catch (err) {
+      showError(`Plugin discovery failed: ${String(err)}`);
+    } finally {
+      setLoadingList(false);
+    }
+  }, [showError]);
+
+  useEffect(() => {
+    void refreshPlugins();
+    void getSettings().then(setSettings);
+    void getSidecarStatus().then(setSidecarStatus);
+
+    const unlisteners: (() => void)[] = [];
+    void listenProgress(setProgress).then((u) => unlisteners.push(u));
+    void listenAuthToken((token) => {
+      setSettings((prev) => ({ ...prev, auth_token: token }));
+      showSuccess('Connected to The Mixing Vault via deep link.');
+    }).then((u) => unlisteners.push(u));
+    void listenSidecarStatus((s) => {
+      setSidecarStatus((prev) => ({
+        available: s.status === 'ready' || prev.available,
+        binary: s.binary ?? prev.binary,
+      }));
+    }).then((u) => unlisteners.push(u));
+
+    if (isTauriRuntime()) {
+      void getCurrentWebview()
+        .onDragDropEvent(async (event) => {
+          if (event.payload.type === 'enter' || event.payload.type === 'over') {
+            setIsDragOver(true);
+          } else if (event.payload.type === 'leave') {
+            setIsDragOver(false);
+          } else if (event.payload.type === 'drop') {
+            setIsDragOver(false);
+            for (const droppedPath of event.payload.paths) {
+              try {
+                const entry = await addCustomPlugin(droppedPath);
+                showSuccess(`Added ${entry.name} (${entry.format})`);
+                await refreshPlugins();
+              } catch (err) {
+                showError(String(err));
+              }
+            }
+          }
+        })
+        .then((u) => unlisteners.push(u));
+    }
+
+    return () => {
+      unlisteners.forEach((u) => u());
+    };
+  }, [refreshPlugins, showError, showSuccess]);
+
+  const handleSelectPlugin = async (plugin: PluginEntry) => {
+    setLoadingPath(plugin.path);
+    try {
+      const info = await loadPlugin(plugin.path);
+      setLoadedPlugin(info);
+      // Immediately open the native plugin editor window so user can dial settings
+      if (info.has_editor && isTauriRuntime()) {
+        await openPluginEditor();
+      }
+      // Refresh list so cached latency metadata reflects immediately
+      await refreshPlugins();
+    } catch (err) {
+      showError(String(err));
+    } finally {
+      setLoadingPath(null);
+    }
+  };
+
+  const handleOpenEditor = async () => {
+    try {
+      await openPluginEditor();
+    } catch (err) {
+      showError(String(err));
+    }
+  };
+
+  const handleUnloadPlugin = async () => {
+    try {
+      await unloadPlugin();
+      setLoadedPlugin(null);
+    } catch (err) {
+      showError(String(err));
+    }
+  };
+
+  const handleCapture = async () => {
+    if (!loadedPlugin) return;
+    setCapturing(true);
+    setProgress({ stage: 'Starting offline capture', percent: 2 });
+    try {
+      const result = await captureIr({
+        method,
+        sweep_seconds: sweepSeconds,
+        tail_seconds: tailSeconds,
+        sample_rate: sampleRate,
+        channels: outputChannels,
+        channel_mode: channelMode,
+      });
+      setCaptureResult(result);
+      showSuccess(`Captured ${result.duration_seconds.toFixed(2)}s IR · RT60 ${result.rt60_seconds.toFixed(2)}s`);
+    } catch (err) {
+      showError(String(err));
+    } finally {
+      setCapturing(false);
+      setProgress(null);
+    }
+  };
+
+  const handleSaveSettings = async (next: AppSettings) => {
+    const saved = await updateSettings(next);
+    setSettings(saved);
+    showSuccess('Settings saved.');
+  };
+
+  return (
+    <div className="h-screen w-screen flex flex-col bg-vault-bg text-vault-text overflow-hidden">
+      <HeaderBar
+        sidecarStatus={sidecarStatus}
+        hasAuthToken={Boolean(settings.auth_token)}
+        apiBaseUrl={settings.api_base_url}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        <PluginPicker
+          plugins={plugins}
+          scanElapsedMs={scanElapsedMs}
+          loadingList={loadingList}
+          loadingPath={loadingPath}
+          loadedPlugin={loadedPlugin}
+          isDragOver={isDragOver}
+          onRefresh={() => void refreshPlugins()}
+          onSelectPlugin={(p) => void handleSelectPlugin(p)}
+          onOpenEditor={() => void handleOpenEditor()}
+          onUnloadPlugin={() => void handleUnloadPlugin()}
+        />
+
+        <main className="flex-1 overflow-y-auto p-5 space-y-4">
+          <CapturePanel
+            method={method}
+            sweepSeconds={sweepSeconds}
+            tailSeconds={tailSeconds}
+            sampleRate={sampleRate}
+            channelMode={channelMode}
+            outputChannels={outputChannels}
+            capturing={capturing}
+            progress={progress}
+            hasLoadedPlugin={Boolean(loadedPlugin)}
+            onChangeMethod={setMethod}
+            onChangeSweepSeconds={setSweepSeconds}
+            onChangeTailSeconds={setTailSeconds}
+            onChangeSampleRate={setSampleRate}
+            onChangeChannelMode={setChannelMode}
+            onChangeOutputChannels={setOutputChannels}
+            onCapture={() => void handleCapture()}
+          />
+
+          <WaveformViewer capture={captureResult} />
+
+          <AuditionBar
+            capturedWavPath={captureResult?.wav_path ?? null}
+            onError={showError}
+          />
+
+          <ExportPublishPanel
+            capture={captureResult}
+            loadedPlugin={loadedPlugin}
+            settings={settings}
+            onRequireAuth={() => {
+              showError('Connect your Mixing Vault account or paste a PAT token in Settings.');
+              setSettingsOpen(true);
+            }}
+            onSuccess={showSuccess}
+            onError={showError}
+          />
+        </main>
+      </div>
+
+      {/* Toast notification */}
+      {toast && (
+        <div
+          className={`fixed bottom-4 right-4 z-50 max-w-md rounded border px-3.5 py-2.5 text-xs flex items-center gap-2.5 shadow-xl ${
+            toast.kind === 'error'
+              ? 'border-red-900 bg-red-950/95 text-red-200'
+              : 'border-vault-border-strong bg-vault-elevated text-vault-text'
+          }`}
+        >
+          {toast.kind === 'error' ? (
+            <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+          )}
+          <span className="break-words">{toast.message}</span>
+          <button
+            onClick={() => setToast(null)}
+            className="text-vault-dim hover:text-vault-text ml-1 shrink-0"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      <SettingsModal
+        open={settingsOpen}
+        settings={settings}
+        onClose={() => setSettingsOpen(false)}
+        onSave={handleSaveSettings}
+      />
+    </div>
+  );
+}

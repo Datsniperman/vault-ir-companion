@@ -1,0 +1,31 @@
+[package]
+name = "vault-ir-companion"
+version = "0.1.0"
+description = "Cross-platform VST3/AU reverb IR capture companion for The Mixing Vault"
+authors = ["The Mixing Vault"]
+edition = "2021"
+
+[lib]
+name = "vault_ir_companion_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-deep-link = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-shell = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+walkdir = "2"
+dirs = "5"
+uuid = { version = "1", features = ["v4"] }
+url = "2"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }

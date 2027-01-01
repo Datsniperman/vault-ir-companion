@@ -1,0 +1,85 @@
+name: Build Vault IR Companion
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            cmake_args: -DVAULT_BUILD_TESTS=ON -DVAULT_BUILD_SIDECAR=ON -DVAULT_COPY_TO_TAURI_BINARIES=ON
+          - name: macOS arm64
+            os: macos-latest
+            cmake_args: -DVAULT_BUILD_TESTS=ON -DVAULT_BUILD_SIDECAR=ON -DVAULT_COPY_TO_TAURI_BINARIES=ON -DCMAKE_OSX_ARCHITECTURES=arm64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Cache JUCE FetchContent build
+        uses: actions/cache@v4
+        with:
+          path: engine/build/_deps
+          key: juce-${{ runner.os }}-8.0.12
+
+      - name: Configure C++ JUCE Engine
+        run: cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
+
+      - name: Build C++ JUCE Sidecar & DSP Test
+        run: cmake --build engine/build --config Release --parallel
+
+      - name: Run C++ DSP Round-Trip Sanity Test
+        run: ctest --test-dir engine/build -C Release --output-on-failure
+
+      - name: Install frontend dependencies
+        run: npm ci || npm install
+
+      - name: Typecheck, test, and build frontend
+        run: npm run typecheck && npm test && npm run build
+
+      - name: Build Tauri v2 Desktop App
+        run: npm run tauri build -- --no-sign
+        if: runner.os == 'macOS'
+
+      - name: Build Tauri v2 Desktop App (Windows)
+        run: npm run tauri build
+        if: runner.os == 'Windows'
+
+      - name: Upload Sidecar Binary Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vault-ir-sidecar-${{ matrix.os }}
+          path: src-tauri/binaries/vault-ir-engine-*
+
+      - name: Upload Desktop Bundle Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vault-ir-companion-${{ matrix.os }}
+          path: |
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/dmg/*.dmg
+            src-tauri/target/release/bundle/macos/*.app

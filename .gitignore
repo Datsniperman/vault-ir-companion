@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+dist/
+dist-ssr/
+*.tsbuildinfo
+
+# Tauri / Rust
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# C++ / CMake / JUCE builds
+engine/build/
+engine/build-*/
+cmake-build-*/
+_deps/
+
+# Sidecar compiled binaries
+src-tauri/binaries/vault-ir-engine-*
+
+# Local caches & temp captures
+*.wav
+!src/assets/*.wav
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.local

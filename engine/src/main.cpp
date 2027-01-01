@@ -1,0 +1,198 @@
+#include "JsonRpc.hpp"
+#include "PluginHost.hpp"
+
+#include <juce_events/juce_events.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include <atomic>
+#include <iostream>
+#include <string>
+#include <thread>
+
+namespace {
+
+void handleCommand(vault::PluginHost& host, const juce::var& msg, std::atomic<bool>& shouldQuit) {
+    const auto* obj = msg.getDynamicObject();
+    if (obj == nullptr) {
+        vault::rpc::sendError(juce::var(), "Expected JSON object", "PARSE_ERROR");
+        return;
+    }
+
+    const juce::var id = obj->getProperty("id");
+    const juce::String cmd = obj->getProperty("cmd").toString();
+
+    if (cmd == "ping") {
+        auto* res = new juce::DynamicObject();
+        res->setProperty("status", "ready");
+        res->setProperty("version", "0.1.0");
+        res->setProperty("has_plugin", host.hasLoadedPlugin());
+#if JUCE_MAC
+        res->setProperty("platform", "macos");
+        res->setProperty("supports_au", true);
+#elif JUCE_WINDOWS
+        res->setProperty("platform", "windows");
+        res->setProperty("supports_au", false);
+#else
+        res->setProperty("platform", "linux");
+        res->setProperty("supports_au", false);
+#endif
+        vault::rpc::sendResult(id, res);
+        return;
+    }
+
+    if (cmd == "load_plugin") {
+        const juce::String path = obj->getProperty("path").toString();
+        if (path.isEmpty()) {
+            vault::rpc::sendError(id, "Missing 'path' parameter", "INVALID_ARGS");
+            return;
+        }
+
+        const auto info = host.loadPlugin(path.toStdString());
+        if (!info.ok) {
+            vault::rpc::sendError(id, juce::String::fromUTF8(info.error.c_str()), "LOAD_FAILED");
+            return;
+        }
+
+        auto* res = new juce::DynamicObject();
+        res->setProperty("name", juce::String::fromUTF8(info.name.c_str()));
+        res->setProperty("vendor", juce::String::fromUTF8(info.vendor.c_str()));
+        res->setProperty("path", juce::String::fromUTF8(info.path.c_str()));
+        res->setProperty("format", juce::String::fromUTF8(info.format.c_str()));
+        res->setProperty("version", juce::String::fromUTF8(info.version.c_str()));
+        res->setProperty("latency_samples", info.latencySamples);
+        res->setProperty("num_input_channels", info.numInputChannels);
+        res->setProperty("num_output_channels", info.numOutputChannels);
+        res->setProperty("has_editor", info.hasEditor);
+        vault::rpc::sendResult(id, res);
+        return;
+    }
+
+    if (cmd == "open_editor") {
+        std::string err;
+        if (!host.openEditor(err)) {
+            vault::rpc::sendError(id, juce::String::fromUTF8(err.c_str()), "EDITOR_FAILED");
+            return;
+        }
+        auto* res = new juce::DynamicObject();
+        res->setProperty("opened", true);
+        vault::rpc::sendResult(id, res);
+        return;
+    }
+
+    if (cmd == "capture_ir") {
+        vault::CaptureRequest req;
+        if (obj->hasProperty("method")) req.method = obj->getProperty("method").toString().toStdString();
+        if (obj->hasProperty("sweep_seconds")) req.sweepSeconds = static_cast<double>(obj->getProperty("sweep_seconds"));
+        if (obj->hasProperty("tail_seconds")) req.tailSeconds = static_cast<double>(obj->getProperty("tail_seconds"));
+        if (obj->hasProperty("sample_rate")) req.sampleRate = static_cast<double>(obj->getProperty("sample_rate"));
+        if (obj->hasProperty("channels")) req.channels = static_cast<int>(obj->getProperty("channels"));
+        if (obj->hasProperty("channel_mode")) req.channelMode = obj->getProperty("channel_mode").toString().toStdString();
+        if (obj->hasProperty("output_path")) req.outputPath = obj->getProperty("output_path").toString().toStdString();
+
+        const auto cap = host.captureIr(req, [id](const std::string& stage, double pct) {
+            vault::rpc::sendProgress(id, juce::String::fromUTF8(stage.c_str()), pct);
+        });
+
+        if (!cap.ok) {
+            vault::rpc::sendError(id, juce::String::fromUTF8(cap.error.c_str()), "CAPTURE_FAILED");
+            return;
+        }
+
+        juce::Array<juce::var> peaksArray;
+        peaksArray.ensureStorageAllocated(static_cast<int>(cap.waveformPeaks.size()));
+        for (float p : cap.waveformPeaks) {
+            peaksArray.add(static_cast<double>(p));
+        }
+
+        auto* res = new juce::DynamicObject();
+        res->setProperty("wav_path", juce::String::fromUTF8(cap.wavPath.c_str()));
+        res->setProperty("rt60_seconds", cap.rt60Seconds);
+        res->setProperty("rt60_method", juce::String::fromUTF8(cap.rt60Method.c_str()));
+        res->setProperty("duration_seconds", cap.durationSeconds);
+        res->setProperty("peak_db", cap.peakDb);
+        res->setProperty("waveform_peaks", peaksArray);
+        res->setProperty("sample_rate", cap.sampleRate);
+        res->setProperty("channels", cap.channels);
+        res->setProperty("file_size_bytes", static_cast<juce::int64>(cap.fileSizeBytes));
+        res->setProperty("latency_compensated_samples", cap.latencyCompensatedSamples);
+        vault::rpc::sendResult(id, res);
+        return;
+    }
+
+    if (cmd == "unload_plugin") {
+        host.unloadPlugin();
+        auto* res = new juce::DynamicObject();
+        res->setProperty("unloaded", true);
+        vault::rpc::sendResult(id, res);
+        return;
+    }
+
+    if (cmd == "quit") {
+        host.unloadPlugin();
+        auto* res = new juce::DynamicObject();
+        res->setProperty("quitting", true);
+        vault::rpc::sendResult(id, res);
+        shouldQuit.store(true);
+        juce::MessageManager::getInstance()->stopDispatchLoop();
+        return;
+    }
+
+    vault::rpc::sendError(id, "Unknown command: " + cmd, "UNKNOWN_CMD");
+}
+
+} // namespace
+
+int main(int /*argc*/, char* /*argv*/[]) {
+    juce::ScopedJuceInitialiser_GUI juceInit;
+
+    vault::PluginHost host;
+    std::atomic<bool> shouldQuit{ false };
+
+    // Notify parent shell that sidecar is live and ready on stdout
+    auto* readyData = new juce::DynamicObject();
+    readyData->setProperty("version", "0.1.0");
+    vault::rpc::sendEvent("ready", readyData);
+
+    // Background stdin reader thread dispatches commands safely onto the GUI MessageManager thread
+    // (required for macOS AU/Cocoa and Windows VST3 Win32 native plugin editor windows).
+    std::thread readerThread([&]() {
+        std::string line;
+        while (!shouldQuit.load() && std::getline(std::cin, line)) {
+            if (!line.empty() && line.back() == '\r') {
+                line.pop_back();
+            }
+            if (line.empty()) continue;
+
+            juce::var parsed;
+            const auto parseResult = juce::JSON::parse(juce::String::fromUTF8(line.c_str()), parsed);
+            if (parseResult.failed()) {
+                vault::rpc::sendError(juce::var(), parseResult.getErrorMessage(), "PARSE_ERROR");
+                continue;
+            }
+
+            juce::MessageManager::callAsync([&host, parsed, &shouldQuit]() {
+                if (!shouldQuit.load()) {
+                    handleCommand(host, parsed, shouldQuit);
+                }
+            });
+        }
+
+        if (!shouldQuit.load()) {
+            shouldQuit.store(true);
+            juce::MessageManager::callAsync([&host]() {
+                host.unloadPlugin();
+                juce::MessageManager::getInstance()->stopDispatchLoop();
+            });
+        }
+    });
+
+    juce::MessageManager::getInstance()->runDispatchLoop();
+
+    shouldQuit.store(true);
+    if (readerThread.joinable()) {
+        // Parent closes stdin before exit; detach to avoid blocking shutdown if stdin is still open
+        readerThread.detach();
+    }
+
+    return 0;
+}
