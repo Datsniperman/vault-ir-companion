@@ -1,5 +1,6 @@
 #include "DspCore.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>

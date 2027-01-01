@@ -48,7 +48,7 @@ if (VAULT_BUILD_SIDECAR)
         FetchContent_MakeAvailable(JUCE)
     endif()
 
-    juce_add_consoleapp(vault-ir-engine
+    juce_add_console_app(vault-ir-engine
         COMPANY_NAME "The Mixing Vault"
         PRODUCT_NAME "Vault IR Engine"
         BUNDLE_ID "com.mixingvault.ir-engine"
