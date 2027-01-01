@@ -31,7 +31,7 @@ public:
 };
 
 PluginHost::PluginHost() {
-    formatManager_.addDefaultFormats();
+    juce::addDefaultFormatsToManager(formatManager_);
 }
 
 PluginHost::~PluginHost() {
