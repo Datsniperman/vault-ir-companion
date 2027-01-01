@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
+import { normalizeToArrayBuffer } from './dspMath';
 import type {
   AppSettings,
   CaptureRequest,
@@ -12,6 +13,7 @@ import type {
   PublishIrRequest,
   PublishIrResponse,
   SidecarStatus,
+  UpdateInfo,
 } from '../types';
 
 export function isTauriRuntime(): boolean {
@@ -145,9 +147,30 @@ export async function captureIr(request: CaptureRequest): Promise<CaptureResult>
 }
 
 export async function readFileBytes(path: string): Promise<ArrayBuffer> {
-  const res = await invoke<ArrayBuffer | Uint8Array>('read_file_bytes', { path });
-  if (res instanceof ArrayBuffer) return res;
-  return res.buffer.slice(res.byteOffset, res.byteOffset + res.byteLength) as ArrayBuffer;
+  const res = await invoke<unknown>('read_file_bytes', { path });
+  return normalizeToArrayBuffer(res);
+}
+
+export async function checkForUpdates(): Promise<UpdateInfo | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<UpdateInfo | null>('check_for_updates');
+}
+
+export async function installUpdate(info: UpdateInfo): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error('Installing updates requires the desktop Tauri app.');
+  }
+  return invoke<string>('install_update', { info });
+}
+
+export async function getAppVersion(): Promise<string> {
+  if (!isTauriRuntime()) return '0.1.2';
+  return invoke<string>('get_app_version');
+}
+
+export async function listenUpdateProgress(cb: (p: ProgressPayload) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<ProgressPayload>('updater://progress', (e) => cb(e.payload));
 }
 
 export async function copyWavToDestination(sourcePath: string, destPath: string): Promise<number> {

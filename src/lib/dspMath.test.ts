@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  compareSemver,
   farinaInverseEnvelope,
   fuzzyScorePlugin,
+  normalizeToArrayBuffer,
   parseDeepLinkAuthToken,
   slugifyFilename,
   validateIrUpload,
@@ -62,5 +64,21 @@ describe('Plugin fuzzy search', () => {
     expect(fuzzyScorePlugin(plugin, 'Val')).toBeGreaterThan(fuzzyScorePlugin(plugin, 'vvv'));
     expect(fuzzyScorePlugin(plugin, 'valhalla dsp')).toBeGreaterThan(0);
     expect(fuzzyScorePlugin(plugin, 'zzzzz')).toBe(-1);
+  });
+});
+
+describe('Binary IPC normalization and OTA semver', () => {
+  it('converts ArrayBuffer, Uint8Array, number[], and base64 safely', () => {
+    const bytes = [82, 73, 70, 70]; // "RIFF"
+    expect(Array.from(new Uint8Array(normalizeToArrayBuffer(new Uint8Array(bytes).buffer)))).toEqual(bytes);
+    expect(Array.from(new Uint8Array(normalizeToArrayBuffer(new Uint8Array(bytes))))).toEqual(bytes);
+    expect(Array.from(new Uint8Array(normalizeToArrayBuffer(bytes)))).toEqual(bytes);
+    expect(Array.from(new Uint8Array(normalizeToArrayBuffer(btoa('RIFF'))))).toEqual(bytes);
+  });
+
+  it('compares semver strings accurately', () => {
+    expect(compareSemver('0.1.0', '0.1.2')).toBe(-1);
+    expect(compareSemver('v0.2.0', '0.1.9')).toBe(1);
+    expect(compareSemver('0.1.2', 'v0.1.2')).toBe(0);
   });
 });

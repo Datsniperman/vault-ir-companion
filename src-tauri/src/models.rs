@@ -119,6 +119,14 @@ pub struct AppSettings {
     pub api_base_url: String,
     pub auth_token: Option<String>,
     pub waves_ir_live_dir: Option<String>,
+    #[serde(default = "default_update_feed_url")]
+    pub update_feed_url: Option<String>,
+    #[serde(default)]
+    pub github_update_token: Option<String>,
+}
+
+pub fn default_update_feed_url() -> Option<String> {
+    Some("https://api.github.com/repos/Datsniperman/vault-ir-companion/releases/latest".to_string())
 }
 
 impl Default for AppSettings {
@@ -127,8 +135,25 @@ impl Default for AppSettings {
             api_base_url: "https://mixingvault.com".to_string(),
             auth_token: None,
             waves_ir_live_dir: default_waves_ir_live_dir(),
+            update_feed_url: default_update_feed_url(),
+            github_update_token: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub download_url: String,
+    pub filename: String,
+    pub sha256: Option<String>,
+    pub size_bytes: Option<u64>,
+    pub notes: String,
+    pub published_at: Option<String>,
+    pub ci_verified: bool,
+    pub platform_key: String,
+    pub requires_auth_header: bool,
 }
 
 pub fn default_waves_ir_live_dir() -> Option<String> {

@@ -128,3 +128,50 @@ export function parseDeepLinkAuthToken(url: string): string | null {
   }
   return null;
 }
+
+/**
+ * Normalizes any Tauri IPC binary response into a standalone ArrayBuffer.
+ * Handles ArrayBuffer, TypedArray views (Uint8Array), plain number[] JSON arrays,
+ * and wrapped objects without throwing `Cannot read properties of undefined (reading 'slice')`.
+ */
+export function normalizeToArrayBuffer(raw: unknown): ArrayBuffer {
+  if (raw instanceof ArrayBuffer) {
+    return raw.slice(0);
+  }
+  if (ArrayBuffer.isView(raw)) {
+    const view = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+    const copy = new Uint8Array(view.byteLength);
+    copy.set(view);
+    return copy.buffer;
+  }
+  if (Array.isArray(raw)) {
+    return Uint8Array.from(raw as number[]).buffer;
+  }
+  if (typeof raw === 'string' && raw.length > 0) {
+    const bin = atob(raw);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out.buffer;
+  }
+  throw new Error(`Unsupported binary IPC payload type: ${typeof raw}`);
+}
+
+export function compareSemver(a: string, b: string): number {
+  const parse = (v: string) =>
+    v
+      .trim()
+      .replace(/^v/i, '')
+      .split('-')[0]
+      .split('.')
+      .map((n) => parseInt(n, 10) || 0);
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < Math.max(pa.length, pb.length, 3); i++) {
+    const da = pa[i] ?? 0;
+    const db = pb[i] ?? 0;
+    if (da !== db) return da < db ? -1 : 1;
+  }
+  return 0;
+}

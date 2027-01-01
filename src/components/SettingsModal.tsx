@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Folder, KeyRound, Link2, ShieldCheck, X } from 'lucide-react';
+import { Folder, KeyRound, Link2, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { decodeJwtPreview } from '../lib/dspMath';
-import { pickFolder } from '../lib/tauri';
+import { getAppVersion, pickFolder } from '../lib/tauri';
 import type { AppSettings } from '../types';
 
 interface SettingsModalProps {
@@ -9,6 +9,7 @@ interface SettingsModalProps {
   settings: AppSettings;
   onClose: () => void;
   onSave: (next: AppSettings) => Promise<void>;
+  onCheckForUpdates: () => Promise<void>;
 }
 
 const API_PRESETS = [
@@ -17,10 +18,16 @@ const API_PRESETS = [
   { label: 'Localhost', url: 'http://localhost:3000' },
 ];
 
-export function SettingsModal({ open, settings, onClose, onSave }: SettingsModalProps) {
+export function SettingsModal({ open, settings, onClose, onSave, onCheckForUpdates }: SettingsModalProps) {
   const [apiBaseUrl, setApiBaseUrl] = useState(settings.api_base_url);
   const [authToken, setAuthToken] = useState(settings.auth_token ?? '');
   const [wavesDir, setWavesDir] = useState(settings.waves_ir_live_dir ?? '');
+  const [updateFeedUrl, setUpdateFeedUrl] = useState(
+    settings.update_feed_url ?? 'https://api.github.com/repos/Datsniperman/vault-ir-companion/releases/latest'
+  );
+  const [githubUpdateToken, setGithubUpdateToken] = useState(settings.github_update_token ?? '');
+  const [appVersion, setAppVersion] = useState('0.1.2');
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -28,6 +35,11 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
       setApiBaseUrl(settings.api_base_url);
       setAuthToken(settings.auth_token ?? '');
       setWavesDir(settings.waves_ir_live_dir ?? '');
+      setUpdateFeedUrl(
+        settings.update_feed_url ?? 'https://api.github.com/repos/Datsniperman/vault-ir-companion/releases/latest'
+      );
+      setGithubUpdateToken(settings.github_update_token ?? '');
+      void getAppVersion().then(setAppVersion);
     }
   }, [open, settings]);
 
@@ -42,10 +54,21 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
         api_base_url: apiBaseUrl.trim() || 'https://mixingvault.com',
         auth_token: authToken.trim() || null,
         waves_ir_live_dir: wavesDir.trim() || null,
+        update_feed_url: updateFeedUrl.trim() || null,
+        github_update_token: githubUpdateToken.trim() || null,
       });
       onClose();
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      await onCheckForUpdates();
+    } finally {
+      setCheckingUpdate(false);
     }
   };
 
@@ -164,6 +187,38 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                 Browse
               </button>
             </div>
+          </div>
+
+          {/* OTA Updates */}
+          <div className="pt-4 border-t border-vault-border space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-vault-dim">
+                OTA Updates · Current v{appVersion}
+              </label>
+              <button
+                type="button"
+                onClick={() => void handleCheckUpdate()}
+                disabled={checkingUpdate}
+                className="flex items-center gap-1.5 rounded border border-vault-border-strong bg-vault-bg px-2.5 py-1 font-mono text-[10px] text-vault-text hover:bg-vault-elevated disabled:opacity-40 transition-colors"
+              >
+                <RefreshCw className={`h-3 w-3 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                Check Now
+              </button>
+            </div>
+            <input
+              type="url"
+              value={updateFeedUrl}
+              onChange={(e) => setUpdateFeedUrl(e.target.value)}
+              placeholder="https://api.github.com/repos/Datsniperman/vault-ir-companion/releases/latest"
+              className="w-full rounded border border-vault-border bg-vault-bg px-3 py-1.5 font-mono text-[11px] text-vault-text placeholder:text-vault-dim focus:outline-none focus:border-vault-border-strong"
+            />
+            <input
+              type="password"
+              value={githubUpdateToken}
+              onChange={(e) => setGithubUpdateToken(e.target.value)}
+              placeholder="Optional GitHub read-only token (needed only for private repo releases)"
+              className="w-full rounded border border-vault-border bg-vault-bg px-3 py-1.5 font-mono text-[11px] text-vault-text placeholder:text-vault-dim focus:outline-none focus:border-vault-border-strong"
+            />
           </div>
         </div>
 

@@ -3,10 +3,11 @@ mod discovery;
 mod models;
 mod settings;
 mod sidecar;
+mod updater;
 
 use crate::models::{
     AppSettings, CachedPluginMetadata, CaptureRequest, CaptureResult, DiscoveryResult,
-    LoadedPluginInfo, PluginEntry, PublishIrRequest, PublishIrResponse,
+    LoadedPluginInfo, PluginEntry, PublishIrRequest, PublishIrResponse, UpdateInfo,
 };
 use crate::sidecar::SidecarManager;
 use std::fs;
@@ -161,6 +162,33 @@ async fn publish_ir(app: AppHandle, request: PublishIrRequest) -> Result<Publish
     api::publish_ir_to_vault(&cfg.api_base_url, &token, request).await
 }
 
+#[tauri::command]
+async fn check_for_updates(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
+    let cfg = settings::load_settings(&app);
+    updater::check_for_update(&cfg).await
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle, info: UpdateInfo) -> Result<String, String> {
+    let cfg = settings::load_settings(&app);
+    let launched = updater::download_and_launch_update(&app, &cfg, info).await?;
+    // Close app shortly after launching installer so Windows NSIS can replace the running .exe
+    #[cfg(target_os = "windows")]
+    {
+        let app_handle = app.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(650)).await;
+            app_handle.exit(0);
+        });
+    }
+    Ok(launched)
+}
+
+#[tauri::command]
+fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let sidecar_mgr = SidecarManager::default();
@@ -211,6 +239,9 @@ pub fn run() {
             get_settings,
             update_settings,
             publish_ir,
+            check_for_updates,
+            install_update,
+            get_app_version,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Vault IR Companion")

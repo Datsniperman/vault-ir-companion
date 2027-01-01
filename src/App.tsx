@@ -7,18 +7,22 @@ import { ExportPublishPanel } from './components/ExportPublishPanel';
 import { HeaderBar } from './components/HeaderBar';
 import { PluginPicker } from './components/PluginPicker';
 import { SettingsModal } from './components/SettingsModal';
+import { UpdateGateModal } from './components/UpdateGateModal';
 import { WaveformViewer } from './components/WaveformViewer';
 import {
   addCustomPlugin,
   captureIr,
+  checkForUpdates,
   discoverPlugins,
   expandPluginShell,
   getSettings,
   getSidecarStatus,
+  installUpdate,
   isTauriRuntime,
   listenAuthToken,
   listenProgress,
   listenSidecarStatus,
+  listenUpdateProgress,
   loadPlugin,
   openPluginEditor,
   unloadPlugin,
@@ -34,6 +38,7 @@ import type {
   ProgressPayload,
   SampleRate,
   SidecarStatus,
+  UpdateInfo,
 } from './types';
 
 interface Toast {
@@ -71,6 +76,13 @@ export default function App() {
   const [captureResult, setCaptureResult] = useState<CaptureResult | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
 
+  // Fullscreen pre-entry OTA update gate state
+  const [pendingUpdate, setPendingUpdate] = useState<UpdateInfo | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<ProgressPayload | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+
   const showError = useCallback((message: string) => setToast({ kind: 'error', message }), []);
   const showSuccess = useCallback((message: string) => setToast({ kind: 'success', message }), []);
 
@@ -98,8 +110,20 @@ export default function App() {
     void getSettings().then(setSettings);
     void getSidecarStatus().then(setSidecarStatus);
 
+    // Non-blocking launch OTA check (shows fullscreen Update Gate only when a newer build exists)
+    if (isTauriRuntime()) {
+      void checkForUpdates()
+        .then((info) => {
+          if (info) setPendingUpdate(info);
+        })
+        .catch(() => {
+          // Silently ignore offline / unauthenticated private-repo update checks at startup
+        });
+    }
+
     const unlisteners: (() => void)[] = [];
     void listenProgress(setProgress).then((u) => unlisteners.push(u));
+    void listenUpdateProgress(setUpdateProgress).then((u) => unlisteners.push(u));
     void listenAuthToken((token) => {
       setSettings((prev) => ({ ...prev, auth_token: token }));
       showSuccess('Connected to The Mixing Vault via deep link.');
@@ -226,6 +250,50 @@ export default function App() {
     showSuccess('Settings saved.');
   };
 
+  const handleManualUpdateCheck = async () => {
+    try {
+      const info = await checkForUpdates();
+      if (info) {
+        setUpdateError(null);
+        setUpdateDismissed(false);
+        setPendingUpdate(info);
+        setSettingsOpen(false);
+      } else {
+        showSuccess('You are already running the latest verified version.');
+      }
+    } catch (err) {
+      showError(String(err));
+    }
+  };
+
+  const handleAcceptUpdate = async () => {
+    if (!pendingUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateError(null);
+    setUpdateProgress({ stage: 'Starting download...', percent: 5 });
+    try {
+      await installUpdate(pendingUpdate);
+    } catch (err) {
+      setUpdateError(String(err));
+      setInstallingUpdate(false);
+      setUpdateProgress(null);
+    }
+  };
+
+  // Fullscreen pre-entry update gate (Do or Don't before entering the studio)
+  if (pendingUpdate && !updateDismissed) {
+    return (
+      <UpdateGateModal
+        update={pendingUpdate}
+        installing={installingUpdate}
+        progress={updateProgress}
+        error={updateError}
+        onAccept={() => void handleAcceptUpdate()}
+        onSkip={() => setUpdateDismissed(true)}
+      />
+    );
+  }
+
   return (
     <div className="h-screen w-screen flex flex-col bg-vault-bg text-vault-text overflow-hidden">
       <HeaderBar
@@ -320,6 +388,7 @@ export default function App() {
         settings={settings}
         onClose={() => setSettingsOpen(false)}
         onSave={handleSaveSettings}
+        onCheckForUpdates={handleManualUpdateCheck}
       />
     </div>
   );

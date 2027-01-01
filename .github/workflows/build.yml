@@ -3,8 +3,18 @@ name: Build Vault IR Companion
 on:
   push:
     branches: [main, master]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish GitHub Release + OTA latest.json after BOTH Windows & macOS builds pass'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
 
 jobs:
   build-and-test:
@@ -60,7 +70,7 @@ jobs:
       - name: Typecheck, test, and build frontend
         run: npm run typecheck && npm test && npm run build
 
-      - name: Build Tauri v2 Desktop App
+      - name: Build Tauri v2 Desktop App (macOS)
         run: npm run tauri build -- --no-sign
         if: runner.os == 'macOS'
 
@@ -83,3 +93,86 @@ jobs:
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/dmg/*.dmg
             src-tauri/target/release/bundle/macos/*.app
+
+  # Strictly CI-gated OTA release job:
+  # Runs ONLY after BOTH Windows x64 AND macOS arm64 builds + C++ DSP sanity tests
+  # + frontend checks all pass 100%. A broken build can NEVER publish an OTA update.
+  publish-ota-release:
+    name: Publish CI-Verified OTA Release
+    needs: build-and-test
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download verified desktop bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: vault-ir-companion-*
+          path: artifacts
+
+      - name: Generate SHA-256 OTA manifest (latest.json)
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v${VERSION}"
+          REPO="${GITHUB_REPOSITORY}"
+          mkdir -p release-assets
+
+          WIN_EXE=$(find artifacts -name "*-setup.exe" | head -n 1)
+          WIN_MSI=$(find artifacts -name "*.msi" | head -n 1)
+          MAC_DMG=$(find artifacts -name "*.dmg" | head -n 1)
+
+          cp "$WIN_EXE" "release-assets/Vault.IR.Companion_${VERSION}_x64-setup.exe"
+          cp "$WIN_MSI" "release-assets/Vault.IR.Companion_${VERSION}_x64_en-US.msi"
+          cp "$MAC_DMG" "release-assets/Vault.IR.Companion_${VERSION}_aarch64.dmg"
+
+          WIN_SHA=$(sha256sum "release-assets/Vault.IR.Companion_${VERSION}_x64-setup.exe" | awk '{print $1}')
+          WIN_SIZE=$(stat -c%s "release-assets/Vault.IR.Companion_${VERSION}_x64-setup.exe")
+          MAC_SHA=$(sha256sum "release-assets/Vault.IR.Companion_${VERSION}_aarch64.dmg" | awk '{print $1}')
+          MAC_SIZE=$(stat -c%s "release-assets/Vault.IR.Companion_${VERSION}_aarch64.dmg")
+          NOW=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          cat > release-assets/latest.json <<EOF
+          {
+            "version": "${VERSION}",
+            "notes": "CI-verified release v${VERSION} (Windows x64 + macOS arm64 builds, C++ DSP sanity tests, and frontend checks passed).",
+            "pub_date": "${NOW}",
+            "ci_verified": true,
+            "platforms": {
+              "windows-x86_64": {
+                "url": "https://github.com/${REPO}/releases/download/${TAG}/Vault.IR.Companion_${VERSION}_x64-setup.exe",
+                "filename": "Vault.IR.Companion_${VERSION}_x64-setup.exe",
+                "sha256": "${WIN_SHA}",
+                "size_bytes": ${WIN_SIZE}
+              },
+              "darwin-aarch64": {
+                "url": "https://github.com/${REPO}/releases/download/${TAG}/Vault.IR.Companion_${VERSION}_aarch64.dmg",
+                "filename": "Vault.IR.Companion_${VERSION}_aarch64.dmg",
+                "sha256": "${MAC_SHA}",
+                "size_bytes": ${MAC_SIZE}
+              }
+            }
+          }
+          EOF
+
+          cat release-assets/latest.json
+
+      - name: Publish GitHub Release + OTA Assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v${VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "Vault IR Companion ${TAG}" \
+              --notes-file <(echo "CI-verified release ${TAG} — both Windows x64 and macOS arm64 passed C++ JUCE sidecar build, DSP round-trip sanity test, frontend typecheck/tests/build, and Tauri v2 bundling.")
+          fi

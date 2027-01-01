@@ -70,6 +70,22 @@ export interface AppSettings {
   api_base_url: string;
   auth_token: string | null;
   waves_ir_live_dir: string | null;
+  update_feed_url?: string | null;
+  github_update_token?: string | null;
+}
+
+export interface UpdateInfo {
+  current_version: string;
+  latest_version: string;
+  download_url: string;
+  filename: string;
+  sha256?: string | null;
+  size_bytes?: number | null;
+  notes: string;
+  published_at?: string | null;
+  ci_verified: boolean;
+  platform_key: string;
+  requires_auth_header: boolean;
 }
 
 export interface PublishIrRequest {
