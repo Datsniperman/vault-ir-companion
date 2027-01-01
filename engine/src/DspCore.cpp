@@ -178,8 +178,8 @@ void fftInPlace(std::vector<double>& real, std::vector<double>& imag, bool inver
 }
 
 double farinaInverseEnvelope(double t, double T, double f1, double f2) {
-    // Amplitude envelope increases at +6 dB/oct from f1/f2 (at t=0, high freq) to 1.0 (at t=T, low freq).
-    // DO NOT invert the sign: (t / T - 1.0) * ln(f2 / f1).
+    // Amplitude envelope increases at +6 dB/oct along the forward sweep from f1/f2 (at t=0, f1)
+    // to 1.0 (at t=T, f2). DO NOT invert the sign: (t / T - 1.0) * ln(f2 / f1).
     return std::exp((t / T - 1.0) * std::log(f2 / f1));
 }
 
@@ -232,7 +232,8 @@ std::vector<double> generateFarinaInverseFilter(const SweepConfig& cfg) {
     for (std::size_t i = 0; i < numSamples; ++i) {
         const double t = static_cast<double>(i) / cfg.sampleRate;
         const double env = farinaInverseEnvelope(t, T, f1, f2);
-        inverse[i] = sweep[numSamples - 1 - i] * env;
+        // Weight the forward sweep at +6 dB/oct (f1 attenuated by f1/f2, f2 at 0 dB), THEN time-reverse.
+        inverse[numSamples - 1 - i] = sweep[i] * env;
     }
 
     return inverse;

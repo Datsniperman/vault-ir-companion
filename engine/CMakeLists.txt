@@ -106,6 +106,14 @@ if (VAULT_BUILD_SIDECAR)
             MACOSX_BUNDLE FALSE
             OSX_ARCHITECTURES "${CMAKE_OSX_ARCHITECTURES}"
         )
+        # JUCE AU hosting references AUGenericView in CoreAudioKit.framework
+        target_link_libraries(vault-ir-engine PRIVATE
+            "-framework CoreAudioKit"
+            "-framework AudioUnit"
+            "-framework CoreAudio"
+            "-framework AudioToolbox"
+            "-framework Cocoa"
+        )
     endif()
 
     if (VAULT_COPY_TO_TAURI_BINARIES)

@@ -58,9 +58,9 @@ std::size_t nextPowerOfTwo(std::size_t n);
 void fftInPlace(std::vector<double>& real, std::vector<double>& imag, bool inverse);
 
 // Farina log sine sweep excitation and matched inverse filter.
-// CRITICAL: Inverse amplitude envelope increases at +6 dB/oct via:
+// CRITICAL: Inverse amplitude envelope increases at +6 dB/oct along the forward sweep via:
 //   env(t) = exp((t / T - 1.0) * ln(f2 / f1))
-// Applied to the time-reversed sweep x(T - t).
+// Weight the forward sweep x(t) * env(t) FIRST, then time-reverse into inverse[N - 1 - i].
 double farinaInverseEnvelope(double t, double T, double f1, double f2);
 std::vector<double> generateLogSineSweep(const SweepConfig& cfg);
 std::vector<double> generateFarinaInverseFilter(const SweepConfig& cfg);
