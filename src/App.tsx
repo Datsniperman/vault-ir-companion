@@ -14,6 +14,7 @@ import {
   captureIr,
   checkForUpdates,
   discoverPlugins,
+  expandAllShells,
   expandPluginShell,
   getSettings,
   getSidecarStatus,
@@ -21,6 +22,8 @@ import {
   isTauriRuntime,
   listenAuthToken,
   listenProgress,
+  listenShellProgress,
+  listenShellUpdated,
   listenSidecarStatus,
   listenUpdateProgress,
   loadPlugin,
@@ -52,6 +55,12 @@ export default function App() {
   const [loadingList, setLoadingList] = useState(false);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [expandingPath, setExpandingPath] = useState<string | null>(null);
+  const [expandingAll, setExpandingAll] = useState(false);
+  const [shellProgress, setShellProgress] = useState<{
+    completed: number;
+    total: number;
+    current: string;
+  } | null>(null);
   const [loadedPlugin, setLoadedPlugin] = useState<LoadedPluginInfo | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
 
@@ -124,6 +133,11 @@ export default function App() {
     const unlisteners: (() => void)[] = [];
     void listenProgress(setProgress).then((u) => unlisteners.push(u));
     void listenUpdateProgress(setUpdateProgress).then((u) => unlisteners.push(u));
+    void listenShellUpdated((res) => {
+      setPlugins(res.plugins);
+      setScanElapsedMs(res.elapsed_ms);
+    }).then((u) => unlisteners.push(u));
+    void listenShellProgress(setShellProgress).then((u) => unlisteners.push(u));
     void listenAuthToken((token) => {
       setSettings((prev) => ({ ...prev, auth_token: token }));
       showSuccess('Connected to The Mixing Vault via deep link.');
@@ -189,7 +203,7 @@ export default function App() {
 
     setLoadingId(plugin.id);
     try {
-      const info = await loadPlugin(plugin.path, plugin.plugin_uid, plugin.name);
+      const info = await loadPlugin(plugin.path, plugin.plugin_uid, plugin.name, plugin.plugin_xml);
       setLoadedPlugin(info);
       // Immediately open the native plugin editor window so user can dial settings
       if (info.has_editor && isTauriRuntime()) {
@@ -201,6 +215,32 @@ export default function App() {
       showError(String(err));
     } finally {
       setLoadingId(null);
+    }
+  };
+
+  const handleExpandAllShells = async () => {
+    const shellPaths = plugins
+      .filter((p) => p.is_shell && !p.shell_expanded)
+      .map((p) => p.path);
+    const targets = shellPaths.length > 0 ? shellPaths : plugins.filter((p) => p.is_shell).map((p) => p.path);
+    if (targets.length === 0) return;
+
+    setExpandingAll(true);
+    setShellProgress({ completed: 0, total: targets.length, current: '' });
+    try {
+      const beforeCount = plugins.filter((p) => !p.is_shell).length;
+      const res = await expandAllShells(targets);
+      const afterCount = res.plugins.filter((p) => !p.is_shell).length;
+      setPlugins(res.plugins);
+      setScanElapsedMs(res.elapsed_ms);
+      showSuccess(
+        `Finished unwrapping ${targets.length} shells — ${Math.max(0, afterCount - beforeCount)} plugins added.`
+      );
+    } catch (err) {
+      showError(String(err));
+    } finally {
+      setExpandingAll(false);
+      setShellProgress(null);
     }
   };
 
@@ -310,10 +350,13 @@ export default function App() {
           loadingList={loadingList}
           loadingId={loadingId}
           expandingPath={expandingPath}
+          expandingAll={expandingAll}
+          shellProgress={shellProgress}
           loadedPlugin={loadedPlugin}
           isDragOver={isDragOver}
           onRefresh={() => void refreshPlugins()}
           onSelectPlugin={(p) => void handleSelectPlugin(p)}
+          onExpandAllShells={() => void handleExpandAllShells()}
           onOpenEditor={() => void handleOpenEditor()}
           onUnloadPlugin={() => void handleUnloadPlugin()}
         />

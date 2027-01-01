@@ -64,7 +64,7 @@ async fn expand_plugin_shell(
     sidecar: State<'_, SidecarManager>,
     path: String,
 ) -> Result<DiscoveryResult, String> {
-    let scan = sidecar.scan_bundle(&app, path.clone()).await?;
+    let scan = sidecar.scan_bundle_isolated(path.clone()).await?;
     let effect_count = scan.plugins.iter().filter(|p| !p.is_instrument).count();
     if effect_count == 0 {
         return Err(format!(
@@ -80,14 +80,96 @@ async fn expand_plugin_shell(
 }
 
 #[tauri::command]
+async fn expand_all_shells(
+    app: AppHandle,
+    sidecar: State<'_, SidecarManager>,
+    paths: Vec<String>,
+) -> Result<DiscoveryResult, String> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tokio::sync::{Mutex, Semaphore};
+
+    let total = paths.len();
+    if total == 0 {
+        return Ok(discovery::discover_plugins(&app));
+    }
+
+    let mgr = sidecar.inner().clone();
+    let sem = Arc::new(Semaphore::new(4));
+    let completed = Arc::new(AtomicUsize::new(0));
+    let errors: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut handles = Vec::with_capacity(total);
+
+    for path in paths {
+        let permit_sem = Arc::clone(&sem);
+        let worker_mgr = mgr.clone();
+        let app_clone = app.clone();
+        let done_count = Arc::clone(&completed);
+        let errs = Arc::clone(&errors);
+
+        handles.push(tokio::spawn(async move {
+            let _permit = permit_sem.acquire_owned().await.ok();
+            let label = std::path::Path::new(&path)
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.clone());
+
+            match worker_mgr.scan_bundle_isolated(path.clone()).await {
+                Ok(scan) => {
+                    let effect_count = scan.plugins.iter().filter(|p| !p.is_instrument).count();
+                    if effect_count > 0 {
+                        if let Err(e) = discovery::save_shell_bundle_plugins(&app_clone, &path, &scan.format, scan.plugins) {
+                            errs.lock().await.push(format!("{label}: {e}"));
+                        } else {
+                            // Stream newly unwrapped plugins into the live UI immediately!
+                            let updated = discovery::discover_plugins(&app_clone);
+                            let _ = app_clone.emit("shell://updated", updated);
+                        }
+                    } else {
+                        errs.lock().await.push(format!("{label}: no hostable effects (ARA-only shell)"));
+                    }
+                }
+                Err(e) => {
+                    errs.lock().await.push(format!("{label}: {e}"));
+                }
+            }
+
+            let finished = done_count.fetch_add(1, Ordering::Relaxed) + 1;
+            let _ = app_clone.emit(
+                "shell://progress",
+                serde_json::json!({
+                    "completed": finished,
+                    "total": total,
+                    "current": label
+                }),
+            );
+        }));
+    }
+
+    for h in handles {
+        let _ = h.await;
+    }
+
+    let final_list = discovery::discover_plugins(&app);
+    let err_list = errors.lock().await;
+    if !err_list.is_empty() && final_list.plugins.iter().all(|p| p.is_shell || !p.from_shell) {
+        return Err(err_list.join(" · "));
+    }
+    Ok(final_list)
+}
+
+#[tauri::command]
 async fn load_plugin(
     app: AppHandle,
     sidecar: State<'_, SidecarManager>,
     path: String,
     plugin_uid: Option<String>,
     plugin_name: Option<String>,
+    plugin_xml: Option<String>,
 ) -> Result<LoadedPluginInfo, String> {
-    let info = sidecar.load_plugin(&app, path, plugin_uid, plugin_name).await?;
+    let info = sidecar
+        .load_plugin(&app, path, plugin_uid, plugin_name, plugin_xml)
+        .await?;
     // Persist successfully loaded plugin metadata in local cache JSON
     let _ = discovery::upsert_metadata_cache(
         &app,
@@ -229,6 +311,7 @@ pub fn run() {
             discover_plugins,
             add_custom_plugin,
             expand_plugin_shell,
+            expand_all_shells,
             get_sidecar_status,
             load_plugin,
             open_plugin_editor,

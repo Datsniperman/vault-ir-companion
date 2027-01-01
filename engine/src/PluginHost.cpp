@@ -136,6 +136,9 @@ ScanBundleResult PluginHost::scanBundle(const std::string& path) {
         item.format = desc.pluginFormatName.isNotEmpty() ? desc.pluginFormatName.toStdString() : formatName;
         item.fileOrIdentifier = desc.fileOrIdentifier.toStdString();
         item.pluginUid = desc.createIdentifierString().toStdString();
+        if (auto xml = desc.createXml()) {
+            item.pluginXml = xml->toString(juce::XmlElement::TextFormat().singleLine()).toStdString();
+        }
         item.uniqueId = desc.uniqueId;
         item.isInstrument = desc.isInstrument;
         result.plugins.push_back(std::move(item));
@@ -147,7 +150,8 @@ ScanBundleResult PluginHost::scanBundle(const std::string& path) {
 LoadedPluginInfo PluginHost::loadPlugin(
     const std::string& path,
     const std::string& pluginUid,
-    const std::string& pluginName
+    const std::string& pluginName,
+    const std::string& pluginXml
 ) {
     LoadedPluginInfo info;
     info.path = path;
@@ -159,6 +163,41 @@ LoadedPluginInfo PluginHost::loadPlugin(
     }
 
     unloadPlugin();
+
+    // Fast path: if caller cached the exact serialized juce::PluginDescription XML
+    // (from a prior WaveShell expansion), instantiate directly WITHOUT rescanning the entire shell!
+    if (!pluginXml.empty()) {
+        if (auto xml = juce::XmlDocument::parse(juce::String::fromUTF8(pluginXml.c_str()))) {
+            juce::PluginDescription cachedDesc;
+            if (cachedDesc.loadFromXml(*xml)) {
+                juce::String fastErr;
+                auto fastInstance = formatManager_.createPluginInstance(cachedDesc, 48000.0, 512, fastErr);
+                if (fastInstance != nullptr) {
+                    fastInstance->enableAllBuses();
+                    fastInstance->prepareToPlay(48000.0, 512);
+                    plugin_ = std::move(fastInstance);
+
+                    info.ok = true;
+                    info.name = cachedDesc.name.isNotEmpty()
+                        ? cachedDesc.name.toStdString()
+                        : plugin_->getName().toStdString();
+                    info.vendor = cachedDesc.manufacturerName.toStdString();
+                    info.path = pluginFile.getFullPathName().toStdString();
+                    info.format = cachedDesc.pluginFormatName.toStdString();
+                    info.version = cachedDesc.version.toStdString();
+                    info.pluginUid = cachedDesc.createIdentifierString().toStdString();
+                    info.uniqueId = cachedDesc.uniqueId;
+                    info.latencySamples = std::max(0, plugin_->getLatencySamples());
+                    info.numInputChannels = plugin_->getTotalNumInputChannels();
+                    info.numOutputChannels = plugin_->getTotalNumOutputChannels();
+                    info.hasEditor = plugin_->hasEditor();
+
+                    currentInfo_ = info;
+                    return info;
+                }
+            }
+        }
+    }
 
     std::string matchedFormat;
     std::string scanErr;

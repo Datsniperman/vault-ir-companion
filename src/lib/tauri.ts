@@ -99,10 +99,32 @@ export async function expandPluginShell(path: string): Promise<DiscoveryResult> 
   return invoke<DiscoveryResult>('expand_plugin_shell', { path });
 }
 
+export async function expandAllShells(paths: string[]): Promise<DiscoveryResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Expanding WaveShell bundles requires the desktop Tauri + JUCE app.');
+  }
+  return invoke<DiscoveryResult>('expand_all_shells', { paths });
+}
+
+export async function listenShellUpdated(cb: (res: DiscoveryResult) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<DiscoveryResult>('shell://updated', (e) => cb(e.payload));
+}
+
+export async function listenShellProgress(
+  cb: (p: { completed: number; total: number; current: string }) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<{ completed: number; total: number; current: string }>('shell://progress', (e) =>
+    cb(e.payload)
+  );
+}
+
 export async function loadPlugin(
   path: string,
   pluginUid?: string | null,
-  pluginName?: string | null
+  pluginName?: string | null,
+  pluginXml?: string | null
 ): Promise<LoadedPluginInfo> {
   if (!isTauriRuntime()) {
     const match = BROWSER_MOCK_PLUGINS.find((p) => p.path === path);
@@ -124,6 +146,7 @@ export async function loadPlugin(
     path,
     pluginUid: pluginUid ?? null,
     pluginName: pluginName ?? null,
+    pluginXml: pluginXml ?? null,
   });
 }
 
@@ -164,7 +187,7 @@ export async function installUpdate(info: UpdateInfo): Promise<string> {
 }
 
 export async function getAppVersion(): Promise<string> {
-  if (!isTauriRuntime()) return '0.1.2';
+  if (!isTauriRuntime()) return '0.1.3';
   return invoke<string>('get_app_version');
 }
 

@@ -22,6 +22,7 @@ struct ScannedPluginInfo {
     std::string format;
     std::string fileOrIdentifier;
     std::string pluginUid; // createIdentifierString() — unique per sub-plugin inside shells
+    std::string pluginXml; // serialized juce::PluginDescription XML for instant load without rescanning
     int uniqueId = 0;
     bool isInstrument = false;
 };
@@ -87,11 +88,12 @@ public:
     // Enumerates all sub-plugins inside a bundle (e.g. Waves WaveShell) without instantiating editors.
     ScanBundleResult scanBundle(const std::string& path);
 
-    // Instantiates a plugin (or a specific sub-plugin inside a shell using pluginUid / pluginName).
+    // Instantiates a plugin (or a specific sub-plugin inside a shell using pluginXml / pluginUid / pluginName).
     LoadedPluginInfo loadPlugin(
         const std::string& path,
         const std::string& pluginUid = "",
-        const std::string& pluginName = ""
+        const std::string& pluginName = "",
+        const std::string& pluginXml = ""
     );
     bool openEditor(std::string& errorOut);
     void closeEditor();

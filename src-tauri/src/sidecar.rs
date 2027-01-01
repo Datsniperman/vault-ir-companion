@@ -234,9 +234,62 @@ impl SidecarManager {
 
     pub async fn scan_bundle(&self, app: &AppHandle, path: String) -> Result<ScanBundleResult, String> {
         let res = self
-            .send_command(app, json!({ "cmd": "scan_bundle", "path": path }), 90)
+            .send_command(app, json!({ "cmd": "scan_bundle", "path": path }), 600)
             .await?;
         serde_json::from_value(res).map_err(|e| format!("Invalid scan_bundle response: {e}"))
+    }
+
+    /// Runs an isolated `--scan-only <path>` worker process so multiple WaveShells can unwrap
+    /// in parallel without blocking the main sidecar or risking cross-shell hangs/crashes.
+    pub async fn scan_bundle_isolated(&self, path: String) -> Result<ScanBundleResult, String> {
+        let bin = resolve_sidecar_binary().ok_or_else(|| {
+            "JUCE sidecar binary (vault-ir-engine) not found. Build engine/ with CMake first.".to_string()
+        })?;
+
+        let mut cmd = Command::new(&bin);
+        cmd.arg("--scan-only")
+            .arg(&path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+
+        let output = tokio::time::timeout(Duration::from_secs(600), cmd.output())
+            .await
+            .map_err(|_| format!("Scanning {path} timed out after 10 minutes."))?
+            .map_err(|e| format!("Failed launching scan worker for {path}: {e}"))?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        // Find the last JSON line (guards against stray Waves console chatter on stdout)
+        let json_line = stdout
+            .lines()
+            .rev()
+            .find(|line| line.trim_start().starts_with('{'))
+            .ok_or_else(|| {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                format!(
+                    "Scan worker exited without JSON output (status {}): {}",
+                    output.status,
+                    stderr.trim()
+                )
+            })?;
+
+        let val: Value = serde_json::from_str(json_line)
+            .map_err(|e| format!("Invalid JSON from scan worker: {e}"))?;
+
+        let ok = val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+        if !ok {
+            let msg = val
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Unknown bundle scan error");
+            return Err(msg.to_string());
+        }
+
+        serde_json::from_value(val).map_err(|e| format!("Invalid scan worker payload: {e}"))
     }
 
     pub async fn load_plugin(
@@ -245,6 +298,7 @@ impl SidecarManager {
         path: String,
         plugin_uid: Option<String>,
         plugin_name: Option<String>,
+        plugin_xml: Option<String>,
     ) -> Result<LoadedPluginInfo, String> {
         let mut payload = json!({ "cmd": "load_plugin", "path": path });
         if let Some(uid) = plugin_uid.filter(|s| !s.trim().is_empty()) {
@@ -253,7 +307,10 @@ impl SidecarManager {
         if let Some(name) = plugin_name.filter(|s| !s.trim().is_empty()) {
             payload["plugin_name"] = json!(name);
         }
-        let res = self.send_command(app, payload, 45).await?;
+        if let Some(xml) = plugin_xml.filter(|s| !s.trim().is_empty()) {
+            payload["plugin_xml"] = json!(xml);
+        }
+        let res = self.send_command(app, payload, 120).await?;
         serde_json::from_value(res).map_err(|e| format!("Invalid load_plugin response: {e}"))
     }
 

@@ -14,6 +14,8 @@ pub struct PluginEntry {
     #[serde(default)]
     pub plugin_uid: Option<String>,
     #[serde(default)]
+    pub plugin_xml: Option<String>,
+    #[serde(default)]
     pub is_shell: bool,
     #[serde(default)]
     pub shell_expanded: bool,
@@ -52,6 +54,8 @@ pub struct ScannedBundlePlugin {
     pub format: String,
     pub file_or_identifier: String,
     pub plugin_uid: String,
+    #[serde(default)]
+    pub plugin_xml: Option<String>,
     pub unique_id: i32,
     pub is_instrument: bool,
 }

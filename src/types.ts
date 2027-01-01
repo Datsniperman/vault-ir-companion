@@ -17,6 +17,7 @@ export interface PluginEntry {
   cached: boolean;
   custom_path: boolean;
   plugin_uid?: string | null;
+  plugin_xml?: string | null;
   is_shell?: boolean;
   shell_expanded?: boolean;
   shell_plugin_count?: number | null;

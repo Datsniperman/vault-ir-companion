@@ -26,7 +26,7 @@ export function SettingsModal({ open, settings, onClose, onSave, onCheckForUpdat
     settings.update_feed_url ?? 'https://api.github.com/repos/Datsniperman/vault-ir-companion/releases/latest'
   );
   const [githubUpdateToken, setGithubUpdateToken] = useState(settings.github_update_token ?? '');
-  const [appVersion, setAppVersion] = useState('0.1.2');
+  const [appVersion, setAppVersion] = useState('0.1.3');
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [saving, setSaving] = useState(false);
 

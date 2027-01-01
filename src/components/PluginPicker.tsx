@@ -12,16 +12,21 @@ import {
 import { fuzzyScorePlugin } from '../lib/dspMath';
 import type { LoadedPluginInfo, PluginEntry } from '../types';
 
+const REVERB_REGEX = /reverb|verb|plate|hall|room|chamber|spring|space|ambient|ir-?\d|conv|cathedral|echo/i;
+
 interface PluginPickerProps {
   plugins: PluginEntry[];
   scanElapsedMs: number;
   loadingList: boolean;
   loadingId: string | null;
   expandingPath: string | null;
+  expandingAll: boolean;
+  shellProgress: { completed: number; total: number; current: string } | null;
   loadedPlugin: LoadedPluginInfo | null;
   isDragOver: boolean;
   onRefresh: () => void;
   onSelectPlugin: (plugin: PluginEntry) => void;
+  onExpandAllShells: () => void;
   onOpenEditor: () => void;
   onUnloadPlugin: () => void;
 }
@@ -32,20 +37,32 @@ export function PluginPicker({
   loadingList,
   loadingId,
   expandingPath,
+  expandingAll,
+  shellProgress,
   loadedPlugin,
   isDragOver,
   onRefresh,
   onSelectPlugin,
+  onExpandAllShells,
   onOpenEditor,
   onUnloadPlugin,
 }: PluginPickerProps) {
   const [query, setQuery] = useState('');
   const [formatFilter, setFormatFilter] = useState<'ALL' | 'VST3' | 'AU'>('ALL');
+  const [reverbsOnly, setReverbsOnly] = useState(false);
+
+  const unexpandedShellCount = useMemo(
+    () => plugins.filter((p) => p.is_shell && !p.shell_expanded).length,
+    [plugins]
+  );
 
   const filtered = useMemo(() => {
     const scored: { plugin: PluginEntry; score: number }[] = [];
     for (const plugin of plugins) {
       if (formatFilter !== 'ALL' && plugin.format.toUpperCase() !== formatFilter) {
+        continue;
+      }
+      if (reverbsOnly && !plugin.is_shell && !REVERB_REGEX.test(plugin.name)) {
         continue;
       }
       const score = fuzzyScorePlugin(plugin, query);
@@ -57,7 +74,7 @@ export function PluginPicker({
       scored.sort((a, b) => b.score - a.score || a.plugin.name.localeCompare(b.plugin.name));
     }
     return scored.map((item) => item.plugin);
-  }, [plugins, query, formatFilter]);
+  }, [plugins, query, formatFilter, reverbsOnly]);
 
   return (
     <aside className="relative flex flex-col w-[320px] xl:w-[360px] shrink-0 border-r border-vault-border bg-vault-surface h-full overflow-hidden">
@@ -146,20 +163,34 @@ export function PluginPicker({
         </div>
 
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1 rounded border border-vault-border bg-vault-bg p-0.5">
-            {(['ALL', 'VST3', 'AU'] as const).map((fmt) => (
-              <button
-                key={fmt}
-                onClick={() => setFormatFilter(fmt)}
-                className={`px-2 py-0.5 rounded-[3px] font-mono text-[10px] transition-colors ${
-                  formatFilter === fmt
-                    ? 'bg-vault-elevated text-vault-text'
-                    : 'text-vault-dim hover:text-vault-muted'
-                }`}
-              >
-                {fmt}
-              </button>
-            ))}
+          <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 rounded border border-vault-border bg-vault-bg p-0.5">
+              {(['ALL', 'VST3', 'AU'] as const).map((fmt) => (
+                <button
+                  key={fmt}
+                  onClick={() => setFormatFilter(fmt)}
+                  className={`px-2 py-0.5 rounded-[3px] font-mono text-[10px] transition-colors ${
+                    formatFilter === fmt
+                      ? 'bg-vault-elevated text-vault-text'
+                      : 'text-vault-dim hover:text-vault-muted'
+                  }`}
+                >
+                  {fmt}
+                </button>
+              ))}
+            </div>
+
+            <button
+              onClick={() => setReverbsOnly((v) => !v)}
+              className={`rounded border px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                reverbsOnly
+                  ? 'border-vault-text bg-vault-elevated text-vault-text'
+                  : 'border-vault-border bg-vault-bg text-vault-dim hover:text-vault-muted'
+              }`}
+              title="Filter to reverb, plate, hall, room, chamber, and spring plugins"
+            >
+              VERBS
+            </button>
           </div>
 
           <button
@@ -171,6 +202,49 @@ export function PluginPicker({
             <span>{scanElapsedMs} ms</span>
           </button>
         </div>
+
+        {(unexpandedShellCount > 0 || expandingAll) && (
+          <div className="rounded border border-vault-border-strong bg-vault-panel px-2.5 py-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] text-vault-muted">
+                {expandingAll && shellProgress
+                  ? `UNWRAPPING ${shellProgress.completed}/${shellProgress.total}`
+                  : `${unexpandedShellCount} SHELL${unexpandedShellCount === 1 ? '' : 'S'} FOUND`}
+              </span>
+              <button
+                onClick={onExpandAllShells}
+                disabled={expandingAll}
+                className="flex items-center gap-1.5 rounded bg-vault-text px-2 py-0.5 font-mono text-[10px] font-semibold text-vault-bg hover:bg-white disabled:opacity-45 transition-colors"
+              >
+                {expandingAll ? (
+                  <>
+                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                    RUNNING
+                  </>
+                ) : (
+                  <>
+                    <Layers className="h-2.5 w-2.5" />
+                    UNWRAP ALL ({unexpandedShellCount})
+                  </>
+                )}
+              </button>
+            </div>
+            {expandingAll && (
+              <div className="h-1 w-full rounded-full bg-vault-bg overflow-hidden">
+                <div
+                  className="h-full bg-vault-text transition-all duration-300"
+                  style={{
+                    width: `${
+                      shellProgress && shellProgress.total > 0
+                        ? Math.max(8, (shellProgress.completed / shellProgress.total) * 100)
+                        : 8
+                    }%`,
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Plugin list */}
@@ -185,7 +259,7 @@ export function PluginPicker({
         ) : (
           filtered.map((plugin) => {
             const isShell = Boolean(plugin.is_shell);
-            const isExpanding = isShell && expandingPath === plugin.path;
+            const isExpanding = isShell && (expandingAll || expandingPath === plugin.path);
             const isLoading = !isShell && loadingId === plugin.id;
             const isLoaded =
               !isShell &&

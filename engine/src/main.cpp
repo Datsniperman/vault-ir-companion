@@ -64,6 +64,7 @@ void handleCommand(vault::PluginHost& host, const juce::var& msg, std::atomic<bo
             item->setProperty("format", juce::String::fromUTF8(p.format.c_str()));
             item->setProperty("file_or_identifier", juce::String::fromUTF8(p.fileOrIdentifier.c_str()));
             item->setProperty("plugin_uid", juce::String::fromUTF8(p.pluginUid.c_str()));
+            item->setProperty("plugin_xml", juce::String::fromUTF8(p.pluginXml.c_str()));
             item->setProperty("unique_id", p.uniqueId);
             item->setProperty("is_instrument", p.isInstrument);
             list.add(juce::var(item));
@@ -89,8 +90,16 @@ void handleCommand(vault::PluginHost& host, const juce::var& msg, std::atomic<bo
         const juce::String pluginName = obj->hasProperty("plugin_name")
             ? obj->getProperty("plugin_name").toString()
             : juce::String();
+        const juce::String pluginXml = obj->hasProperty("plugin_xml")
+            ? obj->getProperty("plugin_xml").toString()
+            : juce::String();
 
-        const auto info = host.loadPlugin(path.toStdString(), pluginUid.toStdString(), pluginName.toStdString());
+        const auto info = host.loadPlugin(
+            path.toStdString(),
+            pluginUid.toStdString(),
+            pluginName.toStdString(),
+            pluginXml.toStdString()
+        );
         if (!info.ok) {
             vault::rpc::sendError(id, juce::String::fromUTF8(info.error.c_str()), "LOAD_FAILED");
             return;
@@ -187,8 +196,48 @@ void handleCommand(vault::PluginHost& host, const juce::var& msg, std::atomic<bo
 
 } // namespace
 
-int main(int /*argc*/, char* /*argv*/[]) {
+int main(int argc, char* argv[]) {
     juce::ScopedJuceInitialiser_GUI juceInit;
+
+    // Isolated parallel worker mode: `--scan-only <bundle_path>`
+    // Allows Rust to unwrap multiple WaveShells simultaneously in separate processes
+    // without blocking the main sidecar or risking cross-shell crashes.
+    if (argc >= 3 && std::string(argv[1]) == "--scan-only") {
+        const std::string targetPath(argv[2]);
+        vault::PluginHost scanHost;
+        const auto scan = scanHost.scanBundle(targetPath);
+
+        auto* root = new juce::DynamicObject();
+        root->setProperty("ok", scan.ok);
+        if (!scan.ok) {
+            root->setProperty("error", juce::String::fromUTF8(scan.error.c_str()));
+            vault::rpc::sendJsonLine(juce::var(root));
+            return 1;
+        }
+
+        juce::Array<juce::var> list;
+        list.ensureStorageAllocated(static_cast<int>(scan.plugins.size()));
+        for (const auto& p : scan.plugins) {
+            auto* item = new juce::DynamicObject();
+            item->setProperty("name", juce::String::fromUTF8(p.name.c_str()));
+            item->setProperty("vendor", juce::String::fromUTF8(p.vendor.c_str()));
+            item->setProperty("version", juce::String::fromUTF8(p.version.c_str()));
+            item->setProperty("category", juce::String::fromUTF8(p.category.c_str()));
+            item->setProperty("format", juce::String::fromUTF8(p.format.c_str()));
+            item->setProperty("file_or_identifier", juce::String::fromUTF8(p.fileOrIdentifier.c_str()));
+            item->setProperty("plugin_uid", juce::String::fromUTF8(p.pluginUid.c_str()));
+            item->setProperty("plugin_xml", juce::String::fromUTF8(p.pluginXml.c_str()));
+            item->setProperty("unique_id", p.uniqueId);
+            item->setProperty("is_instrument", p.isInstrument);
+            list.add(juce::var(item));
+        }
+
+        root->setProperty("path", juce::String::fromUTF8(scan.path.c_str()));
+        root->setProperty("format", juce::String::fromUTF8(scan.format.c_str()));
+        root->setProperty("plugins", list);
+        vault::rpc::sendJsonLine(juce::var(root));
+        return 0;
+    }
 
     vault::PluginHost host;
     std::atomic<bool> shouldQuit{ false };
