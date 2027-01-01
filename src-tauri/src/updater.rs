@@ -81,9 +81,11 @@ fn is_newer(latest: &str, current: &str) -> bool {
     parse_semver(latest) > parse_semver(current)
 }
 
-fn build_client() -> Result<Client, String> {
+fn build_client(timeout_secs: u64) -> Result<Client, String> {
     Client::builder()
-        .user_agent("VaultIRCompanion/0.1")
+        .user_agent("VaultIRCompanion/1.0")
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(timeout_secs))
         .build()
         .map_err(|e| format!("Failed creating HTTP client: {e}"))
 }
@@ -119,7 +121,7 @@ pub async fn check_for_update(settings: &AppSettings) -> Result<Option<UpdateInf
         .unwrap_or("https://api.github.com/repos/Datsniperman/vault-ir-companion/releases/latest");
     let platform_key = current_platform_key().to_string();
 
-    let client = build_client()?;
+    let client = build_client(20)?;
     let mut req = client.get(feed_url).header("Accept", "application/json");
     let is_github_api = feed_url.contains("api.github.com");
 
@@ -258,7 +260,7 @@ pub async fn download_and_launch_update(
     settings: &AppSettings,
     info: UpdateInfo,
 ) -> Result<String, String> {
-    let client = build_client()?;
+    let client = build_client(300)?;
     let mut req = client.get(&info.download_url);
     if info.requires_auth_header {
         req = req.header("Accept", "application/octet-stream");

@@ -1,7 +1,7 @@
 {
   "name": "vault-ir-companion",
   "private": true,
-  "version": "0.1.4",
+  "version": "1.0.0",
   "description": "Cross-platform VST3/AU reverb impulse response capture companion for The Mixing Vault",
   "type": "module",
   "scripts": {

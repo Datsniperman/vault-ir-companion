@@ -144,7 +144,7 @@ jobs:
           cat > release-assets/latest.json <<EOF
           {
             "version": "${VERSION}",
-            "notes": "CI-verified release v${VERSION} (Windows x64 + macOS arm64 builds, C++ DSP sanity tests, and frontend checks passed).",
+            "notes": "Vault IR Companion v${VERSION} — verified Windows x64 and macOS arm64 builds with full WaveShell support, browser sign-in, and automatic in-app updates.",
             "pub_date": "${NOW}",
             "ci_verified": true,
             "platforms": {

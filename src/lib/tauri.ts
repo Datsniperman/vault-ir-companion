@@ -187,8 +187,16 @@ export async function installUpdate(info: UpdateInfo): Promise<string> {
 }
 
 export async function getAppVersion(): Promise<string> {
-  if (!isTauriRuntime()) return '0.1.4';
+  if (!isTauriRuntime()) return '1.0.0';
   return invoke<string>('get_app_version');
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  return invoke('open_external_url', { url });
 }
 
 export async function listenUpdateProgress(cb: (p: ProgressPayload) => void): Promise<UnlistenFn> {

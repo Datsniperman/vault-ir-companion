@@ -1,6 +1,6 @@
 [package]
 name = "vault-ir-companion"
-version = "0.1.4"
+version = "1.0.0"
 description = "Cross-platform VST3/AU reverb IR capture companion for The Mixing Vault"
 authors = ["The Mixing Vault"]
 edition = "2021"

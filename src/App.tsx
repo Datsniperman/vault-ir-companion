@@ -27,6 +27,7 @@ import {
   listenSidecarStatus,
   listenUpdateProgress,
   loadPlugin,
+  openExternalUrl,
   openPluginEditor,
   unloadPlugin,
   updateSettings,
@@ -71,6 +72,7 @@ export default function App() {
     waves_ir_live_dir: null,
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [waitingForBrowserAuth, setWaitingForBrowserAuth] = useState(false);
 
   // Capture parameters
   const [method, setMethod] = useState<CaptureMethod>('sweep');
@@ -140,7 +142,9 @@ export default function App() {
     void listenShellProgress(setShellProgress).then((u) => unlisteners.push(u));
     void listenAuthToken((token) => {
       setSettings((prev) => ({ ...prev, auth_token: token }));
-      showSuccess('Connected to The Mixing Vault via deep link.');
+      setWaitingForBrowserAuth(false);
+      setSettingsOpen(false);
+      showSuccess('Signed in to The Mixing Vault.');
     }).then((u) => unlisteners.push(u));
     void listenSidecarStatus((s) => {
       setSidecarStatus((prev) => ({
@@ -290,6 +294,26 @@ export default function App() {
     showSuccess('Settings saved.');
   };
 
+  const handleSignInBrowser = async () => {
+    const base = (settings.api_base_url || 'https://mixingvault.com').replace(/\/+$/, '');
+    const loginUrl = `${base}/settings?connect=desktop&callback=${encodeURIComponent('mixingvault://auth')}`;
+    try {
+      setWaitingForBrowserAuth(true);
+      await openExternalUrl(loginUrl);
+      showSuccess('Browser opened — finish signing in to link your account.');
+    } catch (err) {
+      setWaitingForBrowserAuth(false);
+      showError(`Could not open browser: ${String(err)}`);
+    }
+  };
+
+  const handleSignOut = async () => {
+    const saved = await updateSettings({ ...settings, auth_token: null });
+    setSettings(saved);
+    setWaitingForBrowserAuth(false);
+    showSuccess('Signed out of The Mixing Vault.');
+  };
+
   const handleManualUpdateCheck = async () => {
     try {
       const info = await checkForUpdates();
@@ -339,8 +363,11 @@ export default function App() {
       <HeaderBar
         sidecarStatus={sidecarStatus}
         hasAuthToken={Boolean(settings.auth_token)}
-        apiBaseUrl={settings.api_base_url}
         onOpenSettings={() => setSettingsOpen(true)}
+        onSignIn={() => {
+          setSettingsOpen(true);
+          void handleSignInBrowser();
+        }}
       />
 
       <div className="flex-1 flex min-h-0 overflow-hidden">
@@ -393,8 +420,8 @@ export default function App() {
             loadedPlugin={loadedPlugin}
             settings={settings}
             onRequireAuth={() => {
-              showError('Connect your Mixing Vault account or paste a PAT token in Settings.');
               setSettingsOpen(true);
+              void handleSignInBrowser();
             }}
             onSuccess={showSuccess}
             onError={showError}
@@ -429,8 +456,14 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         settings={settings}
-        onClose={() => setSettingsOpen(false)}
+        waitingForBrowserAuth={waitingForBrowserAuth}
+        onClose={() => {
+          setSettingsOpen(false);
+          setWaitingForBrowserAuth(false);
+        }}
         onSave={handleSaveSettings}
+        onSignInBrowser={handleSignInBrowser}
+        onSignOut={handleSignOut}
         onCheckForUpdates={handleManualUpdateCheck}
       />
     </div>

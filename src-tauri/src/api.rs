@@ -4,6 +4,7 @@ use crate::models::{
 use reqwest::Client;
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 const MAX_IR_BYTES: u64 = 26_214_400; // 25 MiB exact Mixing Vault API limit
 
@@ -38,7 +39,7 @@ pub async fn publish_ir_to_vault(
     req: PublishIrRequest,
 ) -> Result<PublishIrResponse, String> {
     if auth_token.trim().is_empty() {
-        return Err("No Mixing Vault token configured. Connect via deep link or paste your PAT in Settings.".to_string());
+        return Err("Sign in to The Mixing Vault before publishing your impulse response.".to_string());
     }
     if !(req.sample_rate == 44100 || req.sample_rate == 48000 || req.sample_rate == 96000) {
         return Err("Sample rate must be 44100, 48000, or 96000 Hz.".to_string());
@@ -67,7 +68,11 @@ pub async fn publish_ir_to_vault(
 
     let base = normalize_base_url(base_url);
     let filename = ensure_wav_filename(&req.filename);
-    let client = Client::new();
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|e| format!("Failed initializing upload client: {e}"))?;
 
     // Step 1 — Request Presigned Upload URL
     let presign_payload = PresignRequest {
@@ -83,12 +88,15 @@ pub async fn publish_ir_to_vault(
         .json(&presign_payload)
         .send()
         .await
-        .map_err(|e| format!("Presign request failed: {e}"))?;
+        .map_err(|e| format!("Could not reach The Mixing Vault: {e}"))?;
 
+    if presign_resp.status().as_u16() == 401 || presign_resp.status().as_u16() == 403 {
+        return Err("Your Mixing Vault session expired. Please sign in again in Settings.".to_string());
+    }
     if !presign_resp.status().is_success() {
         let status = presign_resp.status();
         let body = presign_resp.text().await.unwrap_or_default();
-        return Err(format!("Presign failed (HTTP {status}): {body}"));
+        return Err(format!("Upload preparation failed (HTTP {status}): {body}"));
     }
 
     let presign: PresignResponse = presign_resp
@@ -108,7 +116,7 @@ pub async fn publish_ir_to_vault(
     if !upload_resp.status().is_success() {
         let status = upload_resp.status();
         let body = upload_resp.text().await.unwrap_or_default();
-        return Err(format!("R2 upload rejected (HTTP {status}): {body}"));
+        return Err(format!("Audio upload failed (HTTP {status}): {body}"));
     }
 
     // Step 3 — Finalize Metadata Record
@@ -136,12 +144,15 @@ pub async fn publish_ir_to_vault(
         .json(&finalize_payload)
         .send()
         .await
-        .map_err(|e| format!("Finalize request failed: {e}"))?;
+        .map_err(|e| format!("Could not save impulse response details: {e}"))?;
 
+    if finalize_resp.status().as_u16() == 401 || finalize_resp.status().as_u16() == 403 {
+        return Err("Your Mixing Vault session expired. Please sign in again in Settings.".to_string());
+    }
     if !finalize_resp.status().is_success() {
         let status = finalize_resp.status();
         let body = finalize_resp.text().await.unwrap_or_default();
-        return Err(format!("Finalize failed (HTTP {status}): {body}"));
+        return Err(format!("Saving impulse response failed (HTTP {status}): {body}"));
     }
 
     Ok(PublishIrResponse {

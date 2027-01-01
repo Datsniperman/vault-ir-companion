@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
-import { CheckCircle2, CloudUpload, Download, Loader2, Tag, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, CloudUpload, Download, ExternalLink, Loader2, Tag, X } from 'lucide-react';
 import { slugifyFilename, validateIrUpload } from '../lib/dspMath';
-import { copyWavToDestination, pickSaveWavPath, publishIr } from '../lib/tauri';
+import { copyWavToDestination, openExternalUrl, pickSaveWavPath, publishIr } from '../lib/tauri';
 import type { AppSettings, CaptureResult, LoadedPluginInfo, PublishIrResponse } from '../types';
 
 interface ExportPublishPanelProps {
@@ -12,6 +12,8 @@ interface ExportPublishPanelProps {
   onSuccess: (msg: string) => void;
   onError: (msg: string) => void;
 }
+
+const SUGGESTED_TAGS = ['plate', 'hall', 'room', 'chamber', 'spring', 'vocal', 'drums'];
 
 export function ExportPublishPanel({
   capture,
@@ -24,30 +26,38 @@ export function ExportPublishPanel({
   const [name, setName] = useState('');
   const [sourcePlugin, setSourcePlugin] = useState('');
   const [description, setDescription] = useState('');
-  const [tags, setTags] = useState<string[]>(['plate', 'studio']);
+  const [tags, setTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [published, setPublished] = useState<PublishIrResponse | null>(null);
+  const lastAutoNameRef = useRef<string>('');
 
+  // Auto-update the title when switching plugins unless the user typed a custom title
   useEffect(() => {
-    if (loadedPlugin?.name) {
-      setSourcePlugin(loadedPlugin.name);
-      setName((prev) => prev || `${loadedPlugin.name} Capture`);
-    }
+    if (!loadedPlugin?.name) return;
+    setSourcePlugin(loadedPlugin.name);
+    const nextAuto = `${loadedPlugin.name} IR`;
+    setName((prev) => {
+      if (!prev || prev === lastAutoNameRef.current) {
+        lastAutoNameRef.current = nextAuto;
+        return nextAuto;
+      }
+      return prev;
+    });
   }, [loadedPlugin?.name]);
 
   useEffect(() => {
     setPublished(null);
   }, [capture?.wav_path]);
 
-  const addTag = () => {
-    const clean = tagInput.trim().toLowerCase().replace(/^#/, '');
+  const addTag = (raw?: string) => {
+    const clean = (raw ?? tagInput).trim().toLowerCase().replace(/^#/, '');
     if (!clean) return;
     if (!tags.includes(clean)) {
-      setTags([...tags, clean]);
+      setTags((prev) => [...prev, clean]);
     }
-    setTagInput('');
+    if (raw === undefined) setTagInput('');
   };
 
   const handleSaveLocal = async (useWavesFolder: boolean) => {
@@ -63,9 +73,13 @@ export function ExportPublishPanel({
       }
       if (!dest) return;
       await copyWavToDestination(capture.wav_path, dest);
-      onSuccess(`Saved 24-bit WAV to ${dest}`);
+      onSuccess(
+        useWavesFolder
+          ? `Saved ${filename} to your Waves IR Live folder.`
+          : `Saved ${filename}.`
+      );
     } catch (err) {
-      onError(`Local save failed: ${String(err)}`);
+      onError(`Save failed: ${String(err)}`);
     } finally {
       setSaving(false);
     }
@@ -89,7 +103,7 @@ export function ExportPublishPanel({
       return;
     }
     if (!name.trim()) {
-      onError('Give your impulse response a title before publishing.');
+      onError('Give your impulse response a name before publishing.');
       return;
     }
 
@@ -108,7 +122,7 @@ export function ExportPublishPanel({
         tags,
       });
       setPublished(res);
-      onSuccess(`Published to Mixing Vault (${res.ir_id})`);
+      onSuccess(`Published "${name.trim()}" to The Mixing Vault.`);
     } catch (err) {
       onError(String(err));
     } finally {
@@ -120,11 +134,11 @@ export function ExportPublishPanel({
     <section className="rounded-lg border border-vault-border bg-vault-surface p-5">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
-          <h2 className="font-mono text-[10px] uppercase tracking-[0.2em] text-vault-dim">
-            03 / Export &amp; Publish
+          <h2 className="text-xs font-semibold tracking-wide text-vault-text">
+            Save &amp; Publish
           </h2>
-          <p className="text-xs text-vault-muted mt-0.5">
-            Export 24-bit PCM WAV for Waves IR Live or upload directly via presigned R2 to The Mixing Vault.
+          <p className="text-xs text-vault-dim mt-0.5">
+            Save a 24-bit WAV for your DAW or Waves IR Live, or share it directly to The Mixing Vault.
           </p>
         </div>
 
@@ -143,9 +157,9 @@ export function ExportPublishPanel({
               onClick={() => void handleSaveLocal(true)}
               disabled={!capture || saving}
               className="flex items-center gap-1.5 rounded border border-vault-border bg-vault-bg px-3 py-1.5 text-xs text-vault-muted hover:border-vault-border-strong hover:text-vault-text disabled:opacity-35 transition-colors"
-              title={`Quick-save directly to ${settings.waves_ir_live_dir}`}
+              title={`Save directly to ${settings.waves_ir_live_dir}`}
             >
-              Waves IR-L
+              Send to Waves IR-L
             </button>
           )}
         </div>
@@ -153,8 +167,8 @@ export function ExportPublishPanel({
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="space-y-1.5">
-          <label className="block font-mono text-[10px] uppercase tracking-wider text-vault-dim">
-            IR Name
+          <label className="block text-[11px] font-medium text-vault-muted">
+            Name
           </label>
           <input
             type="text"
@@ -166,33 +180,33 @@ export function ExportPublishPanel({
         </div>
 
         <div className="space-y-1.5">
-          <label className="block font-mono text-[10px] uppercase tracking-wider text-vault-dim">
+          <label className="block text-[11px] font-medium text-vault-muted">
             Source Plugin
           </label>
           <input
             type="text"
             value={sourcePlugin}
             onChange={(e) => setSourcePlugin(e.target.value)}
-            placeholder="Auto-filled from loaded VST3 / AU"
+            placeholder="Auto-filled from your loaded plugin"
             className="w-full rounded border border-vault-border bg-vault-bg px-3 py-2 text-xs text-vault-text placeholder:text-vault-dim focus:outline-none focus:border-vault-border-strong"
           />
         </div>
 
         <div className="md:col-span-2 space-y-1.5">
-          <label className="block font-mono text-[10px] uppercase tracking-wider text-vault-dim">
-            Description
+          <label className="block text-[11px] font-medium text-vault-muted">
+            Notes
           </label>
           <textarea
             rows={2}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Settings notes (pre-delay, high cut, modulation, intended use)..."
+            placeholder="Optional notes (pre-delay, high cut, modulation, what it sounds great on)..."
             className="w-full rounded border border-vault-border bg-vault-bg px-3 py-2 text-xs text-vault-text placeholder:text-vault-dim focus:outline-none focus:border-vault-border-strong resize-none"
           />
         </div>
 
-        <div className="md:col-span-2 space-y-1.5">
-          <label className="block font-mono text-[10px] uppercase tracking-wider text-vault-dim">
+        <div className="md:col-span-2 space-y-2">
+          <label className="block text-[11px] font-medium text-vault-muted">
             Tags
           </label>
           <div className="flex flex-wrap items-center gap-1.5 rounded border border-vault-border bg-vault-bg px-2.5 py-1.5">
@@ -221,22 +235,32 @@ export function ExportPublishPanel({
                   addTag();
                 }
               }}
-              onBlur={addTag}
+              onBlur={() => addTag()}
               placeholder="Add tag & press Enter..."
               className="flex-1 min-w-[140px] bg-transparent text-xs text-vault-text placeholder:text-vault-dim focus:outline-none py-0.5"
             />
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {SUGGESTED_TAGS.filter((t) => !tags.includes(t)).map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => addTag(tag)}
+                className="rounded-full border border-vault-border px-2 py-0.5 font-mono text-[10px] text-vault-dim hover:border-vault-border-strong hover:text-vault-muted transition-colors"
+              >
+                + {tag}
+              </button>
+            ))}
           </div>
         </div>
       </div>
 
       <div className="mt-4 pt-4 border-t border-vault-border flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 font-mono text-[10px] text-vault-dim">
-          <span>1. /api/irs/presign</span>
-          <span>→</span>
-          <span>2. R2 PUT audio/wav</span>
-          <span>→</span>
-          <span>3. /api/irs</span>
-        </div>
+        <p className="text-[11px] text-vault-dim">
+          {settings.auth_token
+            ? 'Ready to publish directly to your Mixing Vault library.'
+            : 'Sign in with your Mixing Vault account to publish.'}
+        </p>
 
         <button
           onClick={() => void handlePublish()}
@@ -251,19 +275,26 @@ export function ExportPublishPanel({
           ) : (
             <>
               <CloudUpload className="h-3.5 w-3.5" />
-              Publish to Mixing Vault
+              {settings.auth_token ? 'Publish to Mixing Vault' : 'Sign in & Publish'}
             </>
           )}
         </button>
       </div>
 
       {published && (
-        <div className="mt-3 rounded border border-emerald-900/70 bg-emerald-950/30 px-3 py-2 flex items-center gap-2 text-xs text-emerald-300">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span className="truncate">
-            Published <span className="font-mono">{published.r2_key}</span> to{' '}
-            <span className="font-mono">{published.api_base_url}</span>
-          </span>
+        <div className="mt-3 rounded border border-emerald-900/70 bg-emerald-950/30 px-3 py-2 flex items-center justify-between gap-3 text-xs text-emerald-300">
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span className="truncate">Live on The Mixing Vault!</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void openExternalUrl(`${published.api_base_url.replace(/\/$/, '')}/irs/${published.ir_id}`)}
+            className="shrink-0 flex items-center gap-1 rounded border border-emerald-800/80 px-2.5 py-1 text-[11px] font-medium hover:bg-emerald-900/40 transition-colors"
+          >
+            View
+            <ExternalLink className="h-3 w-3" />
+          </button>
         </div>
       )}
     </section>

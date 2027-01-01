@@ -189,7 +189,7 @@ export function PluginPicker({
               }`}
               title="Filter to reverb, plate, hall, room, chamber, and spring plugins"
             >
-              VERBS
+              REVERBS
             </button>
           </div>
 
@@ -303,8 +303,8 @@ export function PluginPicker({
                         {isExpanding
                           ? 'UNWRAPPING'
                           : plugin.shell_expanded
-                            ? `RE-SCAN (${plugin.shell_plugin_count ?? 0})`
-                            : 'EXPAND SHELL'}
+                            ? `REFRESH (${plugin.shell_plugin_count ?? 0})`
+                            : 'UNWRAP'}
                       </span>
                     ) : (
                       <span className="font-mono text-[9.5px] text-vault-dim border border-vault-border rounded px-1 py-px">
@@ -336,7 +336,7 @@ export function PluginPicker({
       {/* Footer count */}
       <div className="px-4 py-2 border-t border-vault-border flex items-center justify-between font-mono text-[10px] text-vault-dim">
         <span>{filtered.length} PLUGINS</span>
-        <span>LAZY LOAD</span>
+        <span>VST3 · AU</span>
       </div>
     </aside>
   );

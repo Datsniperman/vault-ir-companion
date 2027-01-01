@@ -42,7 +42,7 @@ export function UpdateGateModal({
 
           <span className="flex items-center gap-1.5 rounded-full border border-emerald-900/70 bg-emerald-950/40 px-2.5 py-0.5 font-mono text-[10px] text-emerald-300">
             <ShieldCheck className="h-3 w-3" />
-            {update.ci_verified ? 'CI BUILD VERIFIED' : 'UPDATE AVAILABLE'}
+            {update.ci_verified ? 'VERIFIED RELEASE' : 'UPDATE AVAILABLE'}
           </span>
         </div>
 
@@ -68,7 +68,7 @@ export function UpdateGateModal({
             What&apos;s New
           </p>
           <p className="whitespace-pre-wrap text-xs leading-relaxed text-vault-muted">
-            {update.notes.trim() || 'Stability improvements, bug fixes, and verified Windows/macOS builds.'}
+            {update.notes.trim() || 'Performance improvements, bug fixes, and verified Windows & macOS builds.'}
           </p>
         </div>
 

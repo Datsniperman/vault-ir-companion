@@ -42,11 +42,11 @@ export function CapturePanel({
     <section className="rounded-lg border border-vault-border bg-vault-surface p-5">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
-          <h2 className="font-mono text-[10px] uppercase tracking-[0.2em] text-vault-dim">
-            01 / Offline Capture Parameters
+          <h2 className="text-xs font-semibold tracking-wide text-vault-text">
+            Capture Settings
           </h2>
-          <p className="text-xs text-vault-muted mt-0.5">
-            Faster-than-real-time deconvolution with automatic latency compensation &amp; -0.3 dBFS normalization.
+          <p className="text-xs text-vault-dim mt-0.5">
+            Offline capture with automatic latency alignment and peak normalization.
           </p>
         </div>
 
@@ -100,7 +100,7 @@ export function CapturePanel({
             </button>
           </div>
           <p className="text-[10px] text-vault-dim">
-            {method === 'sweep' ? 'Farina 20 Hz–20 kHz (+6 dB/oct inv)' : 'Direct unit impulse'}
+            {method === 'sweep' ? '20 Hz – 20 kHz logarithmic sweep' : 'Single-sample impulse'}
           </p>
         </div>
 
@@ -126,7 +126,7 @@ export function CapturePanel({
               </button>
             ))}
           </div>
-          <p className="text-[10px] text-vault-dim">Higher = cleaner SNR floor</p>
+          <p className="text-[10px] text-vault-dim">Longer sweep = lower noise floor</p>
         </div>
 
         {/* Tail Length */}
@@ -148,7 +148,7 @@ export function CapturePanel({
               className="studio-slider"
             />
           </div>
-          <p className="text-[10px] text-vault-dim">Auto-trimmed below -80 dBFS</p>
+          <p className="text-[10px] text-vault-dim">Auto-trimmed with 30 ms fade</p>
         </div>
 
         {/* Sample Rate */}
@@ -172,7 +172,7 @@ export function CapturePanel({
               </button>
             ))}
           </div>
-          <p className="text-[10px] text-vault-dim">24-bit PCM WAV output</p>
+          <p className="text-[10px] text-vault-dim">24-bit uncompressed WAV</p>
         </div>
 
         {/* Channel Mode */}

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { formatBytes, formatDb, formatDuration } from '../lib/dspMath';
 import { MAX_IR_FILE_BYTES, type CaptureResult } from '../types';
 
@@ -9,12 +9,13 @@ interface WaveformViewerProps {
 export function WaveformViewer({ capture }: WaveformViewerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  useEffect(() => {
+  const draw = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
     canvas.width = Math.max(1, Math.floor(rect.width * dpr));
     canvas.height = Math.max(1, Math.floor(rect.height * dpr));
 
@@ -63,14 +64,23 @@ export function WaveformViewer({ capture }: WaveformViewerProps) {
     }
   }, [capture]);
 
+  useEffect(() => {
+    draw();
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => draw());
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [draw]);
+
   const overSizeLimit = capture ? capture.file_size_bytes > MAX_IR_FILE_BYTES : false;
 
   return (
     <section className="rounded-lg border border-vault-border bg-vault-surface p-5">
       <div className="flex flex-wrap items-end justify-between gap-4 mb-3">
         <div>
-          <h2 className="font-mono text-[10px] uppercase tracking-[0.2em] text-vault-dim">
-            02 / Impulse Analysis
+          <h2 className="text-xs font-semibold tracking-wide text-vault-text">
+            Impulse Response
           </h2>
           {capture ? (
             <div className="flex items-baseline gap-3 mt-1">
@@ -82,7 +92,7 @@ export function WaveformViewer({ capture }: WaveformViewerProps) {
               </span>
             </div>
           ) : (
-            <p className="font-serif text-2xl text-vault-dim mt-1">Awaiting Capture</p>
+            <p className="font-serif text-2xl text-vault-dim mt-1">Ready to Capture</p>
           )}
         </div>
 
@@ -123,8 +133,8 @@ export function WaveformViewer({ capture }: WaveformViewerProps) {
         <canvas ref={canvasRef} className="h-full w-full block" />
         {!capture && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <span className="font-mono text-[11px] uppercase tracking-[0.18em] text-vault-dim">
-              Load a plugin &amp; capture to inspect impulse response
+            <span className="text-xs text-vault-dim">
+              Choose a reverb plugin and click Capture Impulse Response
             </span>
           </div>
         )}
@@ -132,10 +142,8 @@ export function WaveformViewer({ capture }: WaveformViewerProps) {
 
       {capture && (
         <div className="mt-2 flex items-center justify-between font-mono text-[10px] text-vault-dim">
-          <span>0.00 s (onset trimmed)</span>
-          <span>
-            Latency compensated: {capture.latency_compensated_samples} smp · 30 ms exp fade (-80 dBFS tail)
-          </span>
+          <span>0.00 s</span>
+          <span>Latency aligned · -80 dBFS tail trim · 30 ms fade</span>
           <span>{formatDuration(capture.duration_seconds)}</span>
         </div>
       )}

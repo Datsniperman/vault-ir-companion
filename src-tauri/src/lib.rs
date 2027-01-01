@@ -271,6 +271,42 @@ fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let parsed = Url::parse(url.trim()).map_err(|e| format!("Invalid URL: {e}"))?;
+    let scheme = parsed.scheme();
+    let host = parsed.host_str().unwrap_or("");
+    let allowed = scheme == "https"
+        || (scheme == "http" && (host == "localhost" || host == "127.0.0.1"));
+    if !allowed {
+        return Err("Only https:// or http://localhost URLs can be opened.".to_string());
+    }
+    let clean = parsed.to_string();
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &clean])
+            .spawn()
+            .map_err(|e| format!("Failed opening browser: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&clean)
+            .spawn()
+            .map_err(|e| format!("Failed opening browser: {e}"))?;
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&clean)
+            .spawn()
+            .map_err(|e| format!("Failed opening browser: {e}"))?;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let sidecar_mgr = SidecarManager::default();
@@ -325,6 +361,7 @@ pub fn run() {
             check_for_updates,
             install_update,
             get_app_version,
+            open_external_url,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Vault IR Companion")
