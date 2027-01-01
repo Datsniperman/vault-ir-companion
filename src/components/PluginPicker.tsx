@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   ExternalLink,
   FolderPlus,
+  Layers,
   Loader2,
   RefreshCw,
   Search,
@@ -15,7 +16,8 @@ interface PluginPickerProps {
   plugins: PluginEntry[];
   scanElapsedMs: number;
   loadingList: boolean;
-  loadingPath: string | null;
+  loadingId: string | null;
+  expandingPath: string | null;
   loadedPlugin: LoadedPluginInfo | null;
   isDragOver: boolean;
   onRefresh: () => void;
@@ -28,7 +30,8 @@ export function PluginPicker({
   plugins,
   scanElapsedMs,
   loadingList,
-  loadingPath,
+  loadingId,
+  expandingPath,
   loadedPlugin,
   isDragOver,
   onRefresh,
@@ -181,25 +184,37 @@ export function PluginPicker({
           </div>
         ) : (
           filtered.map((plugin) => {
-            const isLoaded = loadedPlugin?.path.toLowerCase() === plugin.path.toLowerCase();
-            const isLoading = loadingPath === plugin.path;
+            const isShell = Boolean(plugin.is_shell);
+            const isExpanding = isShell && expandingPath === plugin.path;
+            const isLoading = !isShell && loadingId === plugin.id;
+            const isLoaded =
+              !isShell &&
+              loadedPlugin !== null &&
+              (plugin.plugin_uid && loadedPlugin.plugin_uid
+                ? loadedPlugin.plugin_uid === plugin.plugin_uid
+                : loadedPlugin.path.toLowerCase() === plugin.path.toLowerCase() &&
+                  loadedPlugin.name.toLowerCase() === plugin.name.toLowerCase());
+
             return (
               <button
                 key={plugin.id}
                 onClick={() => onSelectPlugin(plugin)}
-                disabled={isLoading}
+                disabled={isLoading || isExpanding}
                 className={`w-full text-left rounded px-2.5 py-2 transition-colors border ${
                   isLoaded
                     ? 'bg-vault-elevated border-vault-border-strong'
-                    : 'bg-transparent border-transparent hover:bg-vault-panel hover:border-vault-border'
+                    : isShell && !plugin.shell_expanded
+                      ? 'bg-vault-panel/70 border-vault-border hover:border-vault-border-strong'
+                      : 'bg-transparent border-transparent hover:bg-vault-panel hover:border-vault-border'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] font-medium text-vault-text truncate">
-                    {plugin.name}
+                  <span className="text-[12.5px] font-medium text-vault-text truncate flex items-center gap-1.5">
+                    {isShell && <Layers className="h-3 w-3 shrink-0 text-vault-muted" />}
+                    <span className="truncate">{plugin.name}</span>
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {isLoading ? (
+                    {isLoading || isExpanding ? (
                       <Loader2 className="h-3 w-3 animate-spin text-vault-text" />
                     ) : plugin.cached ? (
                       <span
@@ -209,14 +224,30 @@ export function PluginPicker({
                         <Sparkles className="h-2.5 w-2.5" />
                       </span>
                     ) : null}
-                    <span className="font-mono text-[9.5px] text-vault-dim border border-vault-border rounded px-1 py-px">
-                      {plugin.format}
-                    </span>
+                    {isShell ? (
+                      <span className="font-mono text-[9.5px] text-vault-text border border-vault-border-strong rounded px-1 py-px">
+                        {isExpanding
+                          ? 'UNWRAPPING'
+                          : plugin.shell_expanded
+                            ? `RE-SCAN (${plugin.shell_plugin_count ?? 0})`
+                            : 'EXPAND SHELL'}
+                      </span>
+                    ) : (
+                      <span className="font-mono text-[9.5px] text-vault-dim border border-vault-border rounded px-1 py-px">
+                        {plugin.format}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="flex items-center justify-between gap-2 mt-0.5">
-                  <span className="text-[11px] text-vault-dim truncate">{plugin.vendor}</span>
-                  {typeof plugin.latency_samples === 'number' && (
+                  <span className="text-[11px] text-vault-dim truncate">
+                    {isShell && !plugin.shell_expanded
+                      ? `${plugin.vendor} · Click to unwrap sub-plugins`
+                      : isShell && plugin.shell_expanded
+                        ? `${plugin.vendor} · Expanded into searchable list`
+                        : plugin.vendor}
+                  </span>
+                  {!isShell && typeof plugin.latency_samples === 'number' && (
                     <span className="font-mono text-[10px] text-vault-dim tabular-nums shrink-0">
                       {plugin.latency_samples} smp
                     </span>

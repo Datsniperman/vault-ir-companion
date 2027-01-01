@@ -11,6 +11,16 @@ pub struct PluginEntry {
     pub latency_samples: Option<i32>,
     pub cached: bool,
     pub custom_path: bool,
+    #[serde(default)]
+    pub plugin_uid: Option<String>,
+    #[serde(default)]
+    pub is_shell: bool,
+    #[serde(default)]
+    pub shell_expanded: bool,
+    #[serde(default)]
+    pub shell_plugin_count: Option<usize>,
+    #[serde(default)]
+    pub from_shell: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,8 +37,39 @@ pub struct CachedPluginMetadata {
     pub path: String,
     pub format: String,
     pub version: Option<String>,
+    #[serde(default)]
+    pub plugin_uid: Option<String>,
     pub latency_samples: i32,
     pub last_loaded_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScannedBundlePlugin {
+    pub name: String,
+    pub vendor: String,
+    pub version: String,
+    pub category: String,
+    pub format: String,
+    pub file_or_identifier: String,
+    pub plugin_uid: String,
+    pub unique_id: i32,
+    pub is_instrument: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanBundleResult {
+    pub path: String,
+    pub format: String,
+    pub plugins: Vec<ScannedBundlePlugin>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CachedShellBundle {
+    pub path: String,
+    pub format: String,
+    pub modified_ms: u64,
+    pub file_size: u64,
+    pub plugins: Vec<ScannedBundlePlugin>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +79,10 @@ pub struct LoadedPluginInfo {
     pub path: String,
     pub format: String,
     pub version: String,
+    #[serde(default)]
+    pub plugin_uid: Option<String>,
+    #[serde(default)]
+    pub unique_id: Option<i32>,
     pub latency_samples: i32,
     pub num_input_channels: i32,
     pub num_output_channels: i32,

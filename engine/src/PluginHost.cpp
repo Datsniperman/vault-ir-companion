@@ -38,7 +38,117 @@ PluginHost::~PluginHost() {
     unloadPlugin();
 }
 
-LoadedPluginInfo PluginHost::loadPlugin(const std::string& path) {
+const std::vector<juce::PluginDescription>* PluginHost::findOrScanBundleDescriptions(
+    const std::string& path,
+    std::string& formatOut,
+    std::string& errorOut
+) {
+    const juce::File pluginFile(juce::String::fromUTF8(path.c_str()));
+    if (!pluginFile.exists()) {
+        errorOut = "Plugin path does not exist: " + path;
+        return nullptr;
+    }
+
+    const std::string cacheKey = pluginFile.getFullPathName().replaceCharacter('\\', '/').toLowerCase().toStdString();
+    auto cachedIt = bundleCache_.find(cacheKey);
+    if (cachedIt != bundleCache_.end() && !cachedIt->second.second.empty()) {
+        formatOut = cachedIt->second.first;
+        return &cachedIt->second.second;
+    }
+
+    std::vector<juce::PluginDescription> descriptions;
+    juce::String matchedFormat;
+
+    for (auto* format : formatManager_.getFormats()) {
+        if (format == nullptr) continue;
+        if (format->fileMightContainThisPluginType(pluginFile.getFullPathName())) {
+            juce::OwnedArray<juce::PluginDescription> tmp;
+            format->findAllTypesForFile(tmp, pluginFile.getFullPathName());
+            if (!tmp.isEmpty()) {
+                matchedFormat = format->getName();
+                descriptions.reserve(static_cast<std::size_t>(tmp.size()));
+                for (auto* desc : tmp) {
+                    descriptions.push_back(*desc);
+                }
+                break;
+            }
+        }
+    }
+
+    if (descriptions.empty()) {
+        for (auto* format : formatManager_.getFormats()) {
+            if (format == nullptr) continue;
+            juce::OwnedArray<juce::PluginDescription> tmp;
+            format->findAllTypesForFile(tmp, pluginFile.getFullPathName());
+            if (!tmp.isEmpty()) {
+                matchedFormat = format->getName();
+                descriptions.reserve(static_cast<std::size_t>(tmp.size()));
+                for (auto* desc : tmp) {
+                    descriptions.push_back(*desc);
+                }
+                break;
+            }
+        }
+    }
+
+    if (descriptions.empty()) {
+        errorOut = "No compatible VST3/AU plugin found at path: " + path;
+        return nullptr;
+    }
+
+    formatOut = matchedFormat.toStdString();
+    auto insertedIt = bundleCache_.insert_or_assign(
+        cacheKey,
+        std::make_pair(formatOut, std::move(descriptions))
+    ).first;
+    return &insertedIt->second.second;
+}
+
+ScanBundleResult PluginHost::scanBundle(const std::string& path) {
+    ScanBundleResult result;
+    result.path = path;
+
+    // Force fresh scan if caller explicitly requests bundle expansion
+    const juce::File pluginFile(juce::String::fromUTF8(path.c_str()));
+    if (pluginFile.exists()) {
+        const std::string cacheKey = pluginFile.getFullPathName().replaceCharacter('\\', '/').toLowerCase().toStdString();
+        bundleCache_.erase(cacheKey);
+    }
+
+    std::string formatName;
+    std::string err;
+    const auto* descriptions = findOrScanBundleDescriptions(path, formatName, err);
+    if (descriptions == nullptr) {
+        result.error = err;
+        return result;
+    }
+
+    result.ok = true;
+    result.format = formatName;
+    result.plugins.reserve(descriptions->size());
+
+    for (const auto& desc : *descriptions) {
+        ScannedPluginInfo item;
+        item.name = desc.name.toStdString();
+        item.vendor = desc.manufacturerName.toStdString();
+        item.version = desc.version.toStdString();
+        item.category = desc.category.toStdString();
+        item.format = desc.pluginFormatName.isNotEmpty() ? desc.pluginFormatName.toStdString() : formatName;
+        item.fileOrIdentifier = desc.fileOrIdentifier.toStdString();
+        item.pluginUid = desc.createIdentifierString().toStdString();
+        item.uniqueId = desc.uniqueId;
+        item.isInstrument = desc.isInstrument;
+        result.plugins.push_back(std::move(item));
+    }
+
+    return result;
+}
+
+LoadedPluginInfo PluginHost::loadPlugin(
+    const std::string& path,
+    const std::string& pluginUid,
+    const std::string& pluginName
+) {
     LoadedPluginInfo info;
     info.path = path;
 
@@ -50,51 +160,48 @@ LoadedPluginInfo PluginHost::loadPlugin(const std::string& path) {
 
     unloadPlugin();
 
-    juce::OwnedArray<juce::PluginDescription> foundDescriptions;
-    juce::String matchedFormat;
-
-    for (auto* format : formatManager_.getFormats()) {
-        if (format == nullptr) continue;
-        if (format->fileMightContainThisPluginType(pluginFile.getFullPathName())) {
-            juce::OwnedArray<juce::PluginDescription> tmp;
-            format->findAllTypesForFile(tmp, pluginFile.getFullPathName());
-            if (!tmp.isEmpty()) {
-                matchedFormat = format->getName();
-                for (auto* desc : tmp) {
-                    foundDescriptions.add(new juce::PluginDescription(*desc));
-                }
-                break;
-            }
-        }
-    }
-
-    if (foundDescriptions.isEmpty()) {
-        // Fallback: try scanning directly via knownPluginList heuristic across all formats
-        for (auto* format : formatManager_.getFormats()) {
-            if (format == nullptr) continue;
-            juce::OwnedArray<juce::PluginDescription> tmp;
-            format->findAllTypesForFile(tmp, pluginFile.getFullPathName());
-            if (!tmp.isEmpty()) {
-                matchedFormat = format->getName();
-                for (auto* desc : tmp) {
-                    foundDescriptions.add(new juce::PluginDescription(*desc));
-                }
-                break;
-            }
-        }
-    }
-
-    if (foundDescriptions.isEmpty()) {
-        info.error = "No compatible VST3/AU plugin found at path: " + path;
+    std::string matchedFormat;
+    std::string scanErr;
+    const auto* descriptions = findOrScanBundleDescriptions(path, matchedFormat, scanErr);
+    if (descriptions == nullptr || descriptions->empty()) {
+        info.error = scanErr.empty()
+            ? ("No compatible VST3/AU plugin found at path: " + path)
+            : scanErr;
         return info;
     }
 
-    // Prefer an effect plugin (not synth/instrument) if a bundle contains multiple plugins.
-    const juce::PluginDescription* chosen = foundDescriptions[0];
-    for (auto* desc : foundDescriptions) {
-        if (!desc->isInstrument) {
-            chosen = desc;
-            break;
+    const juce::PluginDescription* chosen = nullptr;
+
+    // 1. Exact JUCE createIdentifierString() match (required for WaveShell sub-plugins)
+    if (!pluginUid.empty()) {
+        const juce::String targetUid = juce::String::fromUTF8(pluginUid.c_str());
+        for (const auto& desc : *descriptions) {
+            if (desc.createIdentifierString() == targetUid || juce::String(desc.uniqueId) == targetUid) {
+                chosen = &desc;
+                break;
+            }
+        }
+    }
+
+    // 2. Name match fallback (handles Waves updates where bundle UID may shift slightly)
+    if (chosen == nullptr && !pluginName.empty()) {
+        const juce::String targetName = juce::String::fromUTF8(pluginName.c_str());
+        for (const auto& desc : *descriptions) {
+            if (desc.name.equalsIgnoreCase(targetName)) {
+                chosen = &desc;
+                break;
+            }
+        }
+    }
+
+    // 3. Default to first non-instrument effect plugin for standard single-plugin bundles
+    if (chosen == nullptr) {
+        chosen = &(*descriptions)[0];
+        for (const auto& desc : *descriptions) {
+            if (!desc.isInstrument) {
+                chosen = &desc;
+                break;
+            }
         }
     }
 
@@ -113,9 +220,12 @@ LoadedPluginInfo PluginHost::loadPlugin(const std::string& path) {
     info.ok = true;
     info.name = chosen->name.isNotEmpty() ? chosen->name.toStdString() : plugin_->getName().toStdString();
     info.vendor = chosen->manufacturerName.toStdString();
-    info.path = chosen->fileOrIdentifier.isNotEmpty() ? chosen->fileOrIdentifier.toStdString() : path;
-    info.format = matchedFormat.isNotEmpty() ? matchedFormat.toStdString() : chosen->pluginFormatName.toStdString();
+    // Always preserve the real disk bundle path so caches & UI remain linked to the file.
+    info.path = pluginFile.getFullPathName().toStdString();
+    info.format = matchedFormat.empty() ? chosen->pluginFormatName.toStdString() : matchedFormat;
     info.version = chosen->version.toStdString();
+    info.pluginUid = chosen->createIdentifierString().toStdString();
+    info.uniqueId = chosen->uniqueId;
     info.latencySamples = std::max(0, plugin_->getLatencySamples());
     info.numInputChannels = plugin_->getTotalNumInputChannels();
     info.numOutputChannels = plugin_->getTotalNumOutputChannels();

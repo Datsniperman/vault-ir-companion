@@ -12,6 +12,7 @@ import {
   addCustomPlugin,
   captureIr,
   discoverPlugins,
+  expandPluginShell,
   getSettings,
   getSidecarStatus,
   isTauriRuntime,
@@ -44,7 +45,8 @@ export default function App() {
   const [plugins, setPlugins] = useState<PluginEntry[]>([]);
   const [scanElapsedMs, setScanElapsedMs] = useState(0);
   const [loadingList, setLoadingList] = useState(false);
-  const [loadingPath, setLoadingPath] = useState<string | null>(null);
+  const [loadingId, setLoadingId] = useState<string | null>(null);
+  const [expandingPath, setExpandingPath] = useState<string | null>(null);
   const [loadedPlugin, setLoadedPlugin] = useState<LoadedPluginInfo | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
 
@@ -138,9 +140,32 @@ export default function App() {
   }, [refreshPlugins, showError, showSuccess]);
 
   const handleSelectPlugin = async (plugin: PluginEntry) => {
-    setLoadingPath(plugin.path);
+    // Clicking a WaveShell / container bundle unwraps its internal sub-plugins into the searchable list.
+    if (plugin.is_shell) {
+      setExpandingPath(plugin.path);
+      try {
+        const res = await expandPluginShell(plugin.path);
+        const beforeCount = plugins.filter((p) => !p.is_shell).length;
+        const afterCount = res.plugins.filter((p) => !p.is_shell).length;
+        const added = Math.max(0, afterCount - beforeCount);
+        setPlugins(res.plugins);
+        setScanElapsedMs(res.elapsed_ms);
+        showSuccess(
+          added > 0
+            ? `Unwrapped ${plugin.name} — added ${added} plugins (search by name above).`
+            : `Re-scanned ${plugin.name} (${afterCount} plugins indexed).`
+        );
+      } catch (err) {
+        showError(String(err));
+      } finally {
+        setExpandingPath(null);
+      }
+      return;
+    }
+
+    setLoadingId(plugin.id);
     try {
-      const info = await loadPlugin(plugin.path);
+      const info = await loadPlugin(plugin.path, plugin.plugin_uid, plugin.name);
       setLoadedPlugin(info);
       // Immediately open the native plugin editor window so user can dial settings
       if (info.has_editor && isTauriRuntime()) {
@@ -151,7 +176,7 @@ export default function App() {
     } catch (err) {
       showError(String(err));
     } finally {
-      setLoadingPath(null);
+      setLoadingId(null);
     }
   };
 
@@ -215,7 +240,8 @@ export default function App() {
           plugins={plugins}
           scanElapsedMs={scanElapsedMs}
           loadingList={loadingList}
-          loadingPath={loadingPath}
+          loadingId={loadingId}
+          expandingPath={expandingPath}
           loadedPlugin={loadedPlugin}
           isDragOver={isDragOver}
           onRefresh={() => void refreshPlugins()}

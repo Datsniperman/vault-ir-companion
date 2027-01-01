@@ -7,10 +7,32 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace vault {
+
+struct ScannedPluginInfo {
+    std::string name;
+    std::string vendor;
+    std::string version;
+    std::string category;
+    std::string format;
+    std::string fileOrIdentifier;
+    std::string pluginUid; // createIdentifierString() — unique per sub-plugin inside shells
+    int uniqueId = 0;
+    bool isInstrument = false;
+};
+
+struct ScanBundleResult {
+    bool ok = false;
+    std::string path;
+    std::string format;
+    std::vector<ScannedPluginInfo> plugins;
+    std::string error;
+};
 
 struct LoadedPluginInfo {
     bool ok = false;
@@ -19,6 +41,8 @@ struct LoadedPluginInfo {
     std::string path;
     std::string format;
     std::string version;
+    std::string pluginUid;
+    int uniqueId = 0;
     int latencySamples = 0;
     int numInputChannels = 0;
     int numOutputChannels = 0;
@@ -60,7 +84,15 @@ public:
     PluginHost& operator=(const PluginHost&) = delete;
 
     // Must be called on the JUCE message thread.
-    LoadedPluginInfo loadPlugin(const std::string& path);
+    // Enumerates all sub-plugins inside a bundle (e.g. Waves WaveShell) without instantiating editors.
+    ScanBundleResult scanBundle(const std::string& path);
+
+    // Instantiates a plugin (or a specific sub-plugin inside a shell using pluginUid / pluginName).
+    LoadedPluginInfo loadPlugin(
+        const std::string& path,
+        const std::string& pluginUid = "",
+        const std::string& pluginName = ""
+    );
     bool openEditor(std::string& errorOut);
     void closeEditor();
     void unloadPlugin();
@@ -79,8 +111,14 @@ private:
     class EditorWindow;
 
     bool configurePluginBuses(int inputChannels, int outputChannels);
+    const std::vector<juce::PluginDescription>* findOrScanBundleDescriptions(
+        const std::string& path,
+        std::string& formatOut,
+        std::string& errorOut
+    );
 
     juce::AudioPluginFormatManager formatManager_;
+    std::map<std::string, std::pair<std::string, std::vector<juce::PluginDescription>>> bundleCache_;
     std::unique_ptr<juce::AudioPluginInstance> plugin_;
     std::unique_ptr<EditorWindow> editorWindow_;
     LoadedPluginInfo currentInfo_;

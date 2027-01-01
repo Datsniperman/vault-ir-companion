@@ -1,4 +1,6 @@
-use crate::models::{CaptureRequest, CaptureResult, LoadedPluginInfo, ProgressPayload};
+use crate::models::{
+    CaptureRequest, CaptureResult, LoadedPluginInfo, ProgressPayload, ScanBundleResult,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -230,10 +232,28 @@ impl SidecarManager {
         }
     }
 
-    pub async fn load_plugin(&self, app: &AppHandle, path: String) -> Result<LoadedPluginInfo, String> {
+    pub async fn scan_bundle(&self, app: &AppHandle, path: String) -> Result<ScanBundleResult, String> {
         let res = self
-            .send_command(app, json!({ "cmd": "load_plugin", "path": path }), 45)
+            .send_command(app, json!({ "cmd": "scan_bundle", "path": path }), 90)
             .await?;
+        serde_json::from_value(res).map_err(|e| format!("Invalid scan_bundle response: {e}"))
+    }
+
+    pub async fn load_plugin(
+        &self,
+        app: &AppHandle,
+        path: String,
+        plugin_uid: Option<String>,
+        plugin_name: Option<String>,
+    ) -> Result<LoadedPluginInfo, String> {
+        let mut payload = json!({ "cmd": "load_plugin", "path": path });
+        if let Some(uid) = plugin_uid.filter(|s| !s.trim().is_empty()) {
+            payload["plugin_uid"] = json!(uid);
+        }
+        if let Some(name) = plugin_name.filter(|s| !s.trim().is_empty()) {
+            payload["plugin_name"] = json!(name);
+        }
+        let res = self.send_command(app, payload, 45).await?;
         serde_json::from_value(res).map_err(|e| format!("Invalid load_plugin response: {e}"))
     }
 

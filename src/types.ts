@@ -16,6 +16,11 @@ export interface PluginEntry {
   latency_samples?: number | null;
   cached: boolean;
   custom_path: boolean;
+  plugin_uid?: string | null;
+  is_shell?: boolean;
+  shell_expanded?: boolean;
+  shell_plugin_count?: number | null;
+  from_shell?: boolean;
 }
 
 export interface DiscoveryResult {
@@ -30,6 +35,8 @@ export interface LoadedPluginInfo {
   path: string;
   format: string;
   version: string;
+  plugin_uid?: string | null;
+  unique_id?: number | null;
   latency_samples: number;
   num_input_channels: number;
   num_output_channels: number;

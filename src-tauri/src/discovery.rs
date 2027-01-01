@@ -1,4 +1,6 @@
-use crate::models::{CachedPluginMetadata, DiscoveryResult, PluginEntry};
+use crate::models::{
+    CachedPluginMetadata, CachedShellBundle, DiscoveryResult, PluginEntry, ScannedBundlePlugin,
+};
 use crate::settings::app_data_path;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -9,6 +11,7 @@ use tauri::AppHandle;
 use walkdir::WalkDir;
 
 const CACHE_FILE: &str = "plugin_cache.json";
+const SHELL_CACHE_FILE: &str = "shell_cache.json";
 const CUSTOM_PATHS_FILE: &str = "custom_plugins.json";
 
 #[derive(Debug, Deserialize)]
@@ -72,6 +75,14 @@ pub fn standard_plugin_dirs() -> Vec<(PathBuf, &'static str)> {
     dirs
 }
 
+fn cache_entry_key(path: &str, plugin_uid: Option<&str>) -> String {
+    if let Some(uid) = plugin_uid.filter(|u| !u.trim().is_empty()) {
+        format!("{}::{}", normalize_key(path), uid.trim())
+    } else {
+        normalize_key(path)
+    }
+}
+
 pub fn load_metadata_cache(app: &AppHandle) -> HashMap<String, CachedPluginMetadata> {
     let Ok(path) = app_data_path(app, CACHE_FILE) else {
         return HashMap::new();
@@ -88,11 +99,59 @@ pub fn upsert_metadata_cache(app: &AppHandle, mut entry: CachedPluginMetadata) -
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
-    cache.insert(normalize_key(&entry.path), entry);
+    let key = cache_entry_key(&entry.path, entry.plugin_uid.as_deref());
+    cache.insert(key, entry);
     let path = app_data_path(app, CACHE_FILE)?;
     let json = serde_json::to_string_pretty(&cache)
         .map_err(|e| format!("Failed to serialize plugin cache: {e}"))?;
     fs::write(path, json).map_err(|e| format!("Failed to write plugin cache: {e}"))
+}
+
+pub fn load_shell_cache(app: &AppHandle) -> HashMap<String, CachedShellBundle> {
+    let Ok(path) = app_data_path(app, SHELL_CACHE_FILE) else {
+        return HashMap::new();
+    };
+    let Ok(raw) = fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn bundle_fingerprint(path: &Path) -> (u64, u64) {
+    let Ok(meta) = fs::metadata(path) else {
+        return (0, 0);
+    };
+    let modified_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    (modified_ms, meta.len())
+}
+
+pub fn save_shell_bundle_plugins(
+    app: &AppHandle,
+    bundle_path: &str,
+    format: &str,
+    plugins: Vec<ScannedBundlePlugin>,
+) -> Result<(), String> {
+    let mut cache = load_shell_cache(app);
+    let (modified_ms, file_size) = bundle_fingerprint(Path::new(bundle_path));
+    cache.insert(
+        normalize_key(bundle_path),
+        CachedShellBundle {
+            path: bundle_path.to_string(),
+            format: format.to_string(),
+            modified_ms,
+            file_size,
+            plugins,
+        },
+    );
+    let file = app_data_path(app, SHELL_CACHE_FILE)?;
+    let json = serde_json::to_string_pretty(&cache)
+        .map_err(|e| format!("Failed to serialize shell cache: {e}"))?;
+    fs::write(file, json).map_err(|e| format!("Failed to write shell cache: {e}"))
 }
 
 fn load_custom_paths(app: &AppHandle) -> Vec<String> {
@@ -132,6 +191,14 @@ fn normalize_key(path: &str) -> String {
     path.replace('\\', "/").to_lowercase()
 }
 
+fn is_waveshell_path(path: &Path) -> bool {
+    let stem = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    stem.contains("waveshell")
+}
+
 fn detect_plugin_format(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_string_lossy().to_lowercase();
     match ext.as_str() {
@@ -153,7 +220,6 @@ fn read_vst3_moduleinfo(bundle_path: &Path) -> (Option<String>, Option<String>, 
             if let Ok(info) = serde_json::from_str::<Vst3ModuleInfo>(&raw) {
                 let vendor_fallback = info.factory_info.and_then(|f| f.vendor);
                 if let Some(classes) = info.classes {
-                    // Prefer "Audio Module Class" entries (actual audio processor plugins)
                     let chosen = classes
                         .iter()
                         .find(|c| {
@@ -204,6 +270,62 @@ fn read_au_info_plist(bundle_path: &Path) -> (Option<String>, Option<String>, Op
     (name, vendor, version)
 }
 
+fn build_shell_child_entries(
+    bundle_path: &Path,
+    format: &str,
+    cached_shell: &CachedShellBundle,
+    meta_cache: &HashMap<String, CachedPluginMetadata>,
+    custom_path: bool,
+) -> Vec<PluginEntry> {
+    let path_str = bundle_path.to_string_lossy().to_string();
+    let mut entries = Vec::new();
+
+    for sub in &cached_shell.plugins {
+        if sub.is_instrument {
+            continue;
+        }
+        let mkey = cache_entry_key(&path_str, Some(&sub.plugin_uid));
+        let cached_meta = meta_cache.get(&mkey);
+        entries.push(PluginEntry {
+            id: mkey,
+            name: cached_meta
+                .map(|m| m.name.clone())
+                .unwrap_or_else(|| sub.name.clone()),
+            vendor: cached_meta
+                .map(|m| m.vendor.clone())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| {
+                    if !sub.vendor.is_empty() {
+                        sub.vendor.clone()
+                    } else {
+                        "Waves".to_string()
+                    }
+                }),
+            path: path_str.clone(),
+            format: if !sub.format.is_empty() {
+                sub.format.clone()
+            } else {
+                format.to_string()
+            },
+            version: if !sub.version.is_empty() {
+                Some(sub.version.clone())
+            } else {
+                None
+            },
+            latency_samples: cached_meta.map(|m| m.latency_samples),
+            cached: cached_meta.is_some(),
+            custom_path,
+            plugin_uid: Some(sub.plugin_uid.clone()),
+            is_shell: false,
+            shell_expanded: false,
+            shell_plugin_count: None,
+            from_shell: true,
+        });
+    }
+
+    entries
+}
+
 fn build_entry(
     path: &Path,
     format: &str,
@@ -216,19 +338,31 @@ fn build_entry(
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| path_str.clone());
+    let is_shell = is_waveshell_path(path);
 
-    if let Some(c) = cache.get(&key) {
-        return PluginEntry {
-            id: key,
-            name: c.name.clone(),
-            vendor: c.vendor.clone(),
-            path: path_str,
-            format: if c.format.is_empty() { format.to_string() } else { c.format.clone() },
-            version: c.version.clone(),
-            latency_samples: Some(c.latency_samples),
-            cached: true,
-            custom_path,
-        };
+    if !is_shell {
+        if let Some(c) = cache.get(&key) {
+            return PluginEntry {
+                id: key,
+                name: c.name.clone(),
+                vendor: c.vendor.clone(),
+                path: path_str,
+                format: if c.format.is_empty() {
+                    format.to_string()
+                } else {
+                    c.format.clone()
+                },
+                version: c.version.clone(),
+                latency_samples: Some(c.latency_samples),
+                cached: true,
+                custom_path,
+                plugin_uid: c.plugin_uid.clone(),
+                is_shell: false,
+                shell_expanded: false,
+                shell_plugin_count: None,
+                from_shell: false,
+            };
+        }
     }
 
     let (meta_name, meta_vendor, meta_version) = match format {
@@ -237,24 +371,65 @@ fn build_entry(
         _ => (None, None, None),
     };
 
+    let vendor = if is_shell {
+        "Waves".to_string()
+    } else {
+        meta_vendor.unwrap_or_else(|| "Unknown Vendor".to_string())
+    };
+
     PluginEntry {
         id: key,
         name: meta_name.unwrap_or(fallback_name),
-        vendor: meta_vendor.unwrap_or_else(|| "Unknown Vendor".to_string()),
+        vendor,
         path: path_str,
         format: format.to_string(),
         version: meta_version,
         latency_samples: None,
         cached: false,
         custom_path,
+        plugin_uid: None,
+        is_shell,
+        shell_expanded: false,
+        shell_plugin_count: None,
+        from_shell: false,
     }
 }
 
-/// Instant filesystem + moduleinfo.json discovery (<200ms).
+fn push_bundle(
+    path: &Path,
+    format: &str,
+    meta_cache: &HashMap<String, CachedPluginMetadata>,
+    shell_cache: &HashMap<String, CachedShellBundle>,
+    custom_path: bool,
+    out: &mut Vec<PluginEntry>,
+) {
+    let norm = normalize_key(&path.to_string_lossy());
+    if let Some(cached_shell) = shell_cache.get(&norm) {
+        let (mtime, size) = bundle_fingerprint(path);
+        // Reuse expanded shell plugins if the bundle file hasn't changed on disk
+        if cached_shell.modified_ms == mtime && cached_shell.file_size == size {
+            let children = build_shell_child_entries(path, format, cached_shell, meta_cache, custom_path);
+            let effect_count = children.len();
+            out.extend(children);
+
+            let mut shell_row = build_entry(path, format, meta_cache, custom_path);
+            shell_row.is_shell = true;
+            shell_row.shell_expanded = true;
+            shell_row.shell_plugin_count = Some(effect_count);
+            out.push(shell_row);
+            return;
+        }
+    }
+
+    out.push(build_entry(path, format, meta_cache, custom_path));
+}
+
+/// Instant filesystem + moduleinfo.json + cached WaveShell discovery (<200ms).
 /// NEVER instantiates or validates plugin binaries.
 pub fn discover_plugins(app: &AppHandle) -> DiscoveryResult {
     let started = Instant::now();
-    let cache = load_metadata_cache(app);
+    let meta_cache = load_metadata_cache(app);
+    let shell_cache = load_shell_cache(app);
     let mut seen: HashSet<String> = HashSet::new();
     let mut plugins: Vec<PluginEntry> = Vec::new();
     let mut scanned_dirs: Vec<String> = Vec::new();
@@ -274,9 +449,8 @@ pub fn discover_plugins(app: &AppHandle) -> DiscoveryResult {
             if let Some(detected) = detect_plugin_format(path) {
                 let norm = normalize_key(&path.to_string_lossy());
                 if seen.insert(norm) {
-                    plugins.push(build_entry(path, detected, &cache, false));
+                    push_bundle(path, detected, &meta_cache, &shell_cache, false, &mut plugins);
                 }
-                // Do not descend inside .vst3 / .component bundles
                 if entry.file_type().is_dir() {
                     it.skip_current_dir();
                 }
@@ -284,7 +458,6 @@ pub fn discover_plugins(app: &AppHandle) -> DiscoveryResult {
         }
     }
 
-    // Include any user drag-and-dropped custom bundles
     for custom in load_custom_paths(app) {
         let path = PathBuf::from(&custom);
         if !path.exists() {
@@ -293,12 +466,19 @@ pub fn discover_plugins(app: &AppHandle) -> DiscoveryResult {
         if let Some(fmt) = detect_plugin_format(&path) {
             let norm = normalize_key(&custom);
             if seen.insert(norm) {
-                plugins.push(build_entry(&path, fmt, &cache, true));
+                push_bundle(&path, fmt, &meta_cache, &shell_cache, true, &mut plugins);
             }
         }
     }
 
-    plugins.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    // Show unexpanded shells at the top so users spot them immediately, then alphabetical plugins.
+    plugins.sort_by(|a, b| {
+        let a_rank = if a.is_shell && !a.shell_expanded { 0 } else if a.is_shell { 2 } else { 1 };
+        let b_rank = if b.is_shell && !b.shell_expanded { 0 } else if b.is_shell { 2 } else { 1 };
+        a_rank
+            .cmp(&b_rank)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
 
     DiscoveryResult {
         plugins,

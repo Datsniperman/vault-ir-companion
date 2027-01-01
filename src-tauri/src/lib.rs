@@ -58,12 +58,35 @@ fn get_sidecar_status(sidecar: State<'_, SidecarManager>) -> serde_json::Value {
 }
 
 #[tauri::command]
+async fn expand_plugin_shell(
+    app: AppHandle,
+    sidecar: State<'_, SidecarManager>,
+    path: String,
+) -> Result<DiscoveryResult, String> {
+    let scan = sidecar.scan_bundle(&app, path.clone()).await?;
+    let effect_count = scan.plugins.iter().filter(|p| !p.is_instrument).count();
+    if effect_count == 0 {
+        return Err(format!(
+            "No hostable VST3/AU effects found inside {} (ARA-only shells cannot be loaded as standard effects).",
+            std::path::Path::new(&path)
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or(path)
+        ));
+    }
+    discovery::save_shell_bundle_plugins(&app, &path, &scan.format, scan.plugins)?;
+    Ok(discovery::discover_plugins(&app))
+}
+
+#[tauri::command]
 async fn load_plugin(
     app: AppHandle,
     sidecar: State<'_, SidecarManager>,
     path: String,
+    plugin_uid: Option<String>,
+    plugin_name: Option<String>,
 ) -> Result<LoadedPluginInfo, String> {
-    let info = sidecar.load_plugin(&app, path).await?;
+    let info = sidecar.load_plugin(&app, path, plugin_uid, plugin_name).await?;
     // Persist successfully loaded plugin metadata in local cache JSON
     let _ = discovery::upsert_metadata_cache(
         &app,
@@ -73,6 +96,7 @@ async fn load_plugin(
             path: info.path.clone(),
             format: info.format.clone(),
             version: if info.version.is_empty() { None } else { Some(info.version.clone()) },
+            plugin_uid: info.plugin_uid.clone(),
             latency_samples: info.latency_samples,
             last_loaded_ms: 0,
         },
@@ -176,6 +200,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             discover_plugins,
             add_custom_plugin,
+            expand_plugin_shell,
             get_sidecar_status,
             load_plugin,
             open_plugin_editor,

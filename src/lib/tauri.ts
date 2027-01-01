@@ -90,7 +90,18 @@ export async function getSidecarStatus(): Promise<SidecarStatus> {
   return invoke<SidecarStatus>('get_sidecar_status');
 }
 
-export async function loadPlugin(path: string): Promise<LoadedPluginInfo> {
+export async function expandPluginShell(path: string): Promise<DiscoveryResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Expanding WaveShell bundles requires the desktop Tauri + JUCE app.');
+  }
+  return invoke<DiscoveryResult>('expand_plugin_shell', { path });
+}
+
+export async function loadPlugin(
+  path: string,
+  pluginUid?: string | null,
+  pluginName?: string | null
+): Promise<LoadedPluginInfo> {
   if (!isTauriRuntime()) {
     const match = BROWSER_MOCK_PLUGINS.find((p) => p.path === path);
     if (!match) throw new Error('Run inside Tauri to load native VST3/AU binaries.');
@@ -100,13 +111,18 @@ export async function loadPlugin(path: string): Promise<LoadedPluginInfo> {
       path: match.path,
       format: match.format,
       version: match.version ?? '1.0.0',
+      plugin_uid: pluginUid ?? null,
       latency_samples: match.latency_samples ?? 0,
       num_input_channels: 2,
       num_output_channels: 2,
       has_editor: true,
     };
   }
-  return invoke<LoadedPluginInfo>('load_plugin', { path });
+  return invoke<LoadedPluginInfo>('load_plugin', {
+    path,
+    pluginUid: pluginUid ?? null,
+    pluginName: pluginName ?? null,
+  });
 }
 
 export async function openPluginEditor(): Promise<void> {

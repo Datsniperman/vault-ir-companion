@@ -40,14 +40,57 @@ void handleCommand(vault::PluginHost& host, const juce::var& msg, std::atomic<bo
         return;
     }
 
-    if (cmd == "load_plugin") {
+    if (cmd == "scan_bundle") {
         const juce::String path = obj->getProperty("path").toString();
         if (path.isEmpty()) {
             vault::rpc::sendError(id, "Missing 'path' parameter", "INVALID_ARGS");
             return;
         }
 
-        const auto info = host.loadPlugin(path.toStdString());
+        const auto scan = host.scanBundle(path.toStdString());
+        if (!scan.ok) {
+            vault::rpc::sendError(id, juce::String::fromUTF8(scan.error.c_str()), "SCAN_FAILED");
+            return;
+        }
+
+        juce::Array<juce::var> list;
+        list.ensureStorageAllocated(static_cast<int>(scan.plugins.size()));
+        for (const auto& p : scan.plugins) {
+            auto* item = new juce::DynamicObject();
+            item->setProperty("name", juce::String::fromUTF8(p.name.c_str()));
+            item->setProperty("vendor", juce::String::fromUTF8(p.vendor.c_str()));
+            item->setProperty("version", juce::String::fromUTF8(p.version.c_str()));
+            item->setProperty("category", juce::String::fromUTF8(p.category.c_str()));
+            item->setProperty("format", juce::String::fromUTF8(p.format.c_str()));
+            item->setProperty("file_or_identifier", juce::String::fromUTF8(p.fileOrIdentifier.c_str()));
+            item->setProperty("plugin_uid", juce::String::fromUTF8(p.pluginUid.c_str()));
+            item->setProperty("unique_id", p.uniqueId);
+            item->setProperty("is_instrument", p.isInstrument);
+            list.add(juce::var(item));
+        }
+
+        auto* res = new juce::DynamicObject();
+        res->setProperty("path", juce::String::fromUTF8(scan.path.c_str()));
+        res->setProperty("format", juce::String::fromUTF8(scan.format.c_str()));
+        res->setProperty("plugins", list);
+        vault::rpc::sendResult(id, res);
+        return;
+    }
+
+    if (cmd == "load_plugin") {
+        const juce::String path = obj->getProperty("path").toString();
+        if (path.isEmpty()) {
+            vault::rpc::sendError(id, "Missing 'path' parameter", "INVALID_ARGS");
+            return;
+        }
+        const juce::String pluginUid = obj->hasProperty("plugin_uid")
+            ? obj->getProperty("plugin_uid").toString()
+            : juce::String();
+        const juce::String pluginName = obj->hasProperty("plugin_name")
+            ? obj->getProperty("plugin_name").toString()
+            : juce::String();
+
+        const auto info = host.loadPlugin(path.toStdString(), pluginUid.toStdString(), pluginName.toStdString());
         if (!info.ok) {
             vault::rpc::sendError(id, juce::String::fromUTF8(info.error.c_str()), "LOAD_FAILED");
             return;
@@ -59,6 +102,8 @@ void handleCommand(vault::PluginHost& host, const juce::var& msg, std::atomic<bo
         res->setProperty("path", juce::String::fromUTF8(info.path.c_str()));
         res->setProperty("format", juce::String::fromUTF8(info.format.c_str()));
         res->setProperty("version", juce::String::fromUTF8(info.version.c_str()));
+        res->setProperty("plugin_uid", juce::String::fromUTF8(info.pluginUid.c_str()));
+        res->setProperty("unique_id", info.uniqueId);
         res->setProperty("latency_samples", info.latencySamples);
         res->setProperty("num_input_channels", info.numInputChannels);
         res->setProperty("num_output_channels", info.numOutputChannels);
